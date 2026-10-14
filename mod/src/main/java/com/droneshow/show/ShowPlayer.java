@@ -1,23 +1,35 @@
 package com.droneshow.show;
 
-import com.droneshow.DroneShowMod;
-import com.droneshow.entity.DroneEntity;
+import com.droneshow.network.ShowPayloads;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.entity.Entity;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Plays shows on the server: spawns one {@link DroneEntity} per drone, then moves each drone and sets its LED color every tick.
- * Every show is placed at an origin and turned to face its audience.
+ * Keeps time for the shows playing on the server and tells clients about them. Clients draw the drones themselves
+ * (see the client's ClientShows), so this class only decides when a show is and who should see it: every player in
+ * the show's dimension, however far away.
  */
 public final class ShowPlayer {
-	private static final int TICKS_PER_SECOND = 20;
+	public static final int TICKS_PER_SECOND = 20;
 	/** Drones stay on their final position this long before they disappear. */
 	private static final int END_HOLD_TICKS = 3 * TICKS_PER_SECOND;
+	/** How often the server re-sends every show's time so clients don't drift. */
+	private static final int RESYNC_TICKS = 5 * TICKS_PER_SECOND;
 	private static final List<ActiveShow> ACTIVE = new ArrayList<>();
+	/** Show file hashes each online player has already received. */
+	private static final Map<UUID, Set<String>> SENT_DATA = new HashMap<>();
+	private static int nextId = 1;
 
 	private ShowPlayer() {
 	}
@@ -25,10 +37,10 @@ public final class ShowPlayer {
 	/**
 	 * Starts {@code show} with its ground center at {@code origin}. {@code facing} is the horizontal direction the audience looks in.
 	 */
-	public static ActiveShow start(DroneShow show, ServerLevel level, Vec3 origin, Vec3 facing, double scale) {
-		ActiveShow active = new ActiveShow(show, level, origin, facing, scale);
-		active.spawn();
+	public static ActiveShow start(LoadedShow show, ServerLevel level, Vec3 origin, Vec3 facing, double scale) {
+		ActiveShow active = new ActiveShow(nextId++, show, level, origin, facing, scale);
 		ACTIVE.add(active);
+		active.updateAudience(true);
 		return active;
 	}
 
@@ -38,7 +50,7 @@ public final class ShowPlayer {
 
 	public static int stopAll() {
 		int n = ACTIVE.size();
-		ACTIVE.forEach(ActiveShow::remove);
+		ACTIVE.forEach(ActiveShow::stop);
 		ACTIVE.clear();
 		return n;
 	}
@@ -48,43 +60,49 @@ public final class ShowPlayer {
 		while (it.hasNext()) {
 			ActiveShow active = it.next();
 			if (!active.tick()) {
-				active.remove();
+				active.stop();
 				it.remove();
 			}
 		}
 	}
 
+	/** Forgets what a disconnected player had received. */
+	public static void onDisconnect(ServerPlayer player) {
+		SENT_DATA.remove(player.getUUID());
+		for (ActiveShow show : ACTIVE) {
+			show.audience.remove(player.getUUID());
+		}
+	}
+
+	private static void send(ServerPlayer player, CustomPacketPayload payload) {
+		if (ServerPlayNetworking.canSend(player, payload.type())) {
+			ServerPlayNetworking.send(player, payload);
+		}
+	}
+
 	public static final class ActiveShow {
-		private final DroneShow show;
+		private final int id;
+		private final LoadedShow loaded;
 		private final ServerLevel level;
 		private final Vec3 origin;
+		private final Vec3 facing;
 		private final double scale;
-		// Unit vectors: show +X goes to the audience's right, show +Z comes toward the audience.
-		private final double rightX, rightZ, towardX, towardZ;
-		// Offsets that center the show's footprint on the origin.
-		private final double centerX, centerZ;
-		private final List<DroneEntity> drones = new ArrayList<>();
-		private final double[] scratch = new double[3];
+		/** Players currently being shown this show. */
+		private final Set<UUID> audience = new HashSet<>();
 		private int ticks;
 		private boolean paused;
 
-		ActiveShow(DroneShow show, ServerLevel level, Vec3 origin, Vec3 facing, double scale) {
-			this.show = show;
+		ActiveShow(int id, LoadedShow loaded, ServerLevel level, Vec3 origin, Vec3 facing, double scale) {
+			this.id = id;
+			this.loaded = loaded;
 			this.level = level;
 			this.origin = origin;
+			this.facing = new Vec3(facing.x, 0, facing.z).normalize();
 			this.scale = scale;
-			Vec3 forward = new Vec3(facing.x, 0, facing.z).normalize();
-			this.rightX = -forward.z;
-			this.rightZ = forward.x;
-			this.towardX = -forward.x;
-			this.towardZ = -forward.z;
-			float[] b = show.bounds();
-			this.centerX = (b[0] + b[3]) / 2.0;
-			this.centerZ = (b[2] + b[5]) / 2.0;
 		}
 
 		public DroneShow show() {
-			return this.show;
+			return this.loaded.show();
 		}
 
 		public float seconds() {
@@ -97,64 +115,76 @@ public final class ShowPlayer {
 
 		public void setPaused(boolean paused) {
 			this.paused = paused;
+			this.broadcastState();
 		}
 
 		/** Jumps to {@code seconds} into the show. */
 		public void seek(double seconds) {
-			this.ticks = (int) Math.round(Math.clamp(seconds, 0, this.show.durationSeconds()) * TICKS_PER_SECOND) - 1;
-			boolean wasPaused = this.paused;
-			this.paused = false;
-			this.tick();
-			this.paused = wasPaused;
-		}
-
-		void spawn() {
-			for (int d = 0; d < this.show.droneCount(); d++) {
-				DroneEntity drone = new DroneEntity(DroneShowMod.DRONE, this.level);
-				Vec3 pos = this.worldPosition(d, 0);
-				drone.setPos(pos.x, pos.y, pos.z);
-				drone.setColor(this.show.color(d, 0));
-				this.level.addFreshEntity(drone);
-				this.drones.add(drone);
-			}
+			this.ticks = (int) Math.round(Math.clamp(seconds, 0, this.show().durationSeconds()) * TICKS_PER_SECOND);
+			this.broadcastState();
 		}
 
 		/** Advances one tick; returns false when the show is over. */
 		boolean tick() {
-			if (this.paused) {
-				return true;
+			if (!this.paused) {
+				this.ticks++;
 			}
-			this.ticks++;
-			double seconds = this.ticks / (double) TICKS_PER_SECOND;
-			for (int d = 0; d < this.drones.size(); d++) {
-				DroneEntity drone = this.drones.get(d);
-				if (drone.isRemoved()) {
-					continue;
+			if (this.ticks % 10 == 0) {
+				this.updateAudience(false);
+			}
+			if (this.ticks % RESYNC_TICKS == 0) {
+				this.broadcastState();
+			}
+			return this.ticks <= this.show().durationSeconds() * TICKS_PER_SECOND + END_HOLD_TICKS;
+		}
+
+		/** Starts the show for players who arrived in this dimension and ends it for those who left. */
+		void updateAudience(boolean force) {
+			Set<UUID> present = new HashSet<>();
+			for (ServerPlayer player : this.level.players()) {
+				present.add(player.getUUID());
+				if (force || !this.audience.contains(player.getUUID())) {
+					Set<String> sent = SENT_DATA.computeIfAbsent(player.getUUID(), u -> new HashSet<>());
+					if (sent.add(this.loaded.hash())) {
+						send(player, new ShowPayloads.ShowData(this.loaded.hash(), this.loaded.bytes()));
+					}
+					send(player, this.state());
+					this.audience.add(player.getUUID());
 				}
-				Vec3 pos = this.worldPosition(d, seconds);
-				drone.setPos(pos.x, pos.y, pos.z);
-				drone.setColor(this.show.color(d, seconds));
 			}
-			return this.ticks <= this.show.durationSeconds() * TICKS_PER_SECOND + END_HOLD_TICKS;
+			for (Iterator<UUID> it = this.audience.iterator(); it.hasNext(); ) {
+				UUID uuid = it.next();
+				if (!present.contains(uuid)) {
+					ServerPlayer player = this.level.getServer().getPlayerList().getPlayer(uuid);
+					if (player != null) {
+						send(player, new ShowPayloads.ShowStop(this.id));
+					}
+					it.remove();
+				}
+			}
 		}
 
-		private Vec3 worldPosition(int drone, double seconds) {
-			this.show.position(drone, seconds, this.scratch);
-			double x = (this.scratch[0] - this.centerX) * this.scale;
-			double y = this.scratch[1] * this.scale;
-			double z = (this.scratch[2] - this.centerZ) * this.scale;
-			return new Vec3(
-				this.origin.x + x * this.rightX + z * this.towardX,
-				this.origin.y + y,
-				this.origin.z + x * this.rightZ + z * this.towardZ
-			);
+		private ShowPayloads.ShowState state() {
+			return new ShowPayloads.ShowState(this.id, this.loaded.hash(), this.origin.x, this.origin.y, this.origin.z,
+				(float) this.facing.x, (float) this.facing.z, (float) this.scale, this.seconds(), this.paused);
 		}
 
-		void remove() {
-			for (DroneEntity drone : this.drones) {
-				drone.remove(Entity.RemovalReason.DISCARDED);
+		private void broadcastState() {
+			ShowPayloads.ShowState state = this.state();
+			for (ServerPlayer player : this.level.players()) {
+				if (this.audience.contains(player.getUUID())) {
+					send(player, state);
+				}
 			}
-			this.drones.clear();
+		}
+
+		void stop() {
+			for (ServerPlayer player : this.level.getServer().getPlayerList().getPlayers()) {
+				if (this.audience.contains(player.getUUID())) {
+					send(player, new ShowPayloads.ShowStop(this.id));
+				}
+			}
+			this.audience.clear();
 		}
 	}
 }

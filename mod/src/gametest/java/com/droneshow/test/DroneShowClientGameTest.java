@@ -1,7 +1,7 @@
 package com.droneshow.test;
 
 import com.droneshow.DroneShowMod;
-import com.droneshow.entity.DroneEntity;
+import com.droneshow.client.show.ClientShows;
 import com.droneshow.show.ShowPlayer;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -14,15 +14,19 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 
 /**
- * Plays each converted show in a real client at night and screenshots it, plus a daylight close-up of a drone.
+ * Plays each converted show in a real client at night and screenshots it, plus close-ups of a drone.
+ * The test client keeps its short 5-chunk render distance on purpose: drones are drawn by the client from the show
+ * data, so they must be visible far beyond it.
  * Run with ./gradlew runClientGameTest; screenshots land in build/run/clientGameTest/screenshots.
  */
 public class DroneShowClientGameTest implements FabricClientGameTest {
-	/** Show id and the moments (seconds) to photograph. */
+	/** Show id, distance (-1 = automatic), and the moments (seconds) to photograph. */
 	private static final Object[][] SHOTS = {
-		{"ugcs_20_drones", new int[]{46, 58, 84}},
-		{"ugcs_50_drones", new int[]{78, 109, 141}},
-		{"christmas", new int[]{62, 188}},
+		{"ugcs_20_drones", -1, new int[]{46, 58, 84}},
+		{"ugcs_50_drones", -1, new int[]{78, 109, 141}},
+		{"christmas", -1, new int[]{62, 188}},
+		// About 10 chunks away: twice the test client's render distance.
+		{"christmas", 160, new int[]{188}},
 	};
 
 	@Override
@@ -32,13 +36,8 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 		try (TestSingleplayerContext sp = context.worldBuilder().create()) {
 			var server = sp.getServer();
 			sp.getConnection().waitForChunksRender();
-			// The test client starts with a 5-chunk view distance, and drones only reach a client inside it.
-			// Raise it to a typical 12 after the first load, then give the extra chunks time to arrive.
-			context.runOnClient(mc -> {
-				mc.options.renderDistance().set(12);
-				mc.options.broadcastOptions();
-			});
-			context.waitTicks(100);
+			int renderDistance = context.computeOnClient(mc -> mc.options.getEffectiveRenderDistance());
+			DroneShowMod.LOGGER.info("[test] client render distance {} chunks", renderDistance);
 			server.runCommand("gamemode creative @a");
 			server.runCommand("weather clear");
 
@@ -46,14 +45,14 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 			server.runCommand("time set noon");
 			server.runCommand("tp @a 0 ~ 0 180 0");
 			server.runCommand("execute as @p at @p run droneshow play ugcs_20_drones 6");
-			context.waitTicks(10);
-			lookAtADrone(server, 1.2, 0.4);
+			waitForShowData(context);
+			lookAtADrone(context, server, 1.2, 0.4);
 			context.waitTicks(15);
 			context.takeScreenshot("closeup-day");
 			server.runCommand("time set midnight");
 			server.runCommand("droneshow seek 46");
 			context.waitTicks(5);
-			lookAtADrone(server, 2.5, 0.8);
+			lookAtADrone(context, server, 2.5, 0.8);
 			context.waitTicks(15);
 			context.takeScreenshot("closeup-night-lit");
 			server.runCommand("droneshow stop");
@@ -61,28 +60,32 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 			// Full shows at night, played the way a player would: in front of them, looking slightly up.
 			for (Object[] entry : SHOTS) {
 				String show = (String) entry[0];
-				server.runCommand("tp @a 0 ~ 0 180 -25");
-				server.runCommand("execute as @p at @p run droneshow play " + show);
+				int distance = (int) entry[1];
+				server.runCommand("tp @a 0 ~ 0 180 " + (distance > 100 ? -12 : -25));
+				server.runCommand("execute as @p at @p run droneshow play " + show + (distance > 0 ? " " + distance : ""));
 				int active = server.computeOnServer(s -> ShowPlayer.active().size());
 				if (active != 1) {
 					throw new AssertionError("show " + show + " did not start");
 				}
-				for (int t : (int[]) entry[1]) {
+				waitForShowData(context);
+				for (int t : (int[]) entry[2]) {
 					server.runCommand("droneshow seek " + t);
 					context.waitTicks(12);
-					String where = server.computeOnServer(s -> {
-						var drones = s.overworld().getEntities(DroneShowMod.DRONE, d -> true);
-						var p = s.getPlayerList().getPlayers().getFirst();
-						double minZ = drones.stream().mapToDouble(d -> d.getZ()).min().orElse(0), maxZ = drones.stream().mapToDouble(d -> d.getZ()).max().orElse(0);
-						double minY = drones.stream().mapToDouble(d -> d.getY()).min().orElse(0), maxY = drones.stream().mapToDouble(d -> d.getY()).max().orElse(0);
-						long lit = drones.stream().filter(d -> d.getColor() != 0).count();
-						return String.format("server drones=%d lit=%d z=[%.0f,%.0f] y=[%.0f,%.0f] player=(%.0f,%.0f,%.0f yaw %.0f)",
-							drones.size(), lit, minZ, maxZ, minY, maxY, p.getX(), p.getY(), p.getZ(), p.getYRot());
+					String where = context.computeOnClient(mc -> {
+						var c = ClientShows.active().iterator().next();
+						double[] min = {1e9, 1e9, 1e9}, max = {-1e9, -1e9, -1e9}, p = new double[3];
+						for (int d = 0; d < c.show().droneCount(); d++) {
+							c.transform().worldPosition(c.show(), d, c.seconds(0), p);
+							for (int k = 0; k < 3; k++) {
+								min[k] = Math.min(min[k], p[k]);
+								max[k] = Math.max(max[k], p[k]);
+							}
+						}
+						return String.format("client: %d drones at t=%.1fs z=[%.0f,%.0f] y=[%.0f,%.0f]",
+							c.show().droneCount(), c.seconds(0), min[2], max[2], min[1], max[1]);
 					});
-					long clientDrones = context.computeOnClient(mc -> java.util.stream.StreamSupport
-						.stream(mc.level.entitiesForRendering().spliterator(), false).filter(e -> e instanceof DroneEntity).count());
-					DroneShowMod.LOGGER.info("[test] {} @{}s: {} client drones={}", show, t, where, clientDrones);
-					context.takeScreenshot(show + "-" + t + "s");
+					DroneShowMod.LOGGER.info("[test] {} @{}s: {}", show, t, where);
+					context.takeScreenshot(show + (distance > 0 ? "-far" + distance : "") + "-" + t + "s");
 				}
 				server.runCommand("droneshow stop");
 				context.waitTicks(5);
@@ -90,17 +93,20 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 		}
 	}
 
-	/** Puts the player just beside one of the drones, looking at it. */
-	private static void lookAtADrone(TestServerContext server, double side, double above) {
-		DroneEntity drone = server.computeOnServer(s -> {
-			var drones = s.overworld().getEntities(DroneShowMod.DRONE, d -> true);
-			return drones.isEmpty() ? null : drones.getFirst();
+	private static void waitForShowData(ClientGameTestContext context) {
+		context.waitFor(mc -> !ClientShows.active().isEmpty() && ClientShows.active().iterator().next().transform() != null, 200);
+	}
+
+	/** Puts the player just beside one of the drones (as the client sees it), looking at it. */
+	private static void lookAtADrone(ClientGameTestContext context, TestServerContext server, double side, double above) {
+		double[] p = context.computeOnClient(mc -> {
+			var show = ClientShows.active().iterator().next();
+			double[] pos = new double[3];
+			show.transform().worldPosition(show.show(), 0, show.seconds(0), pos);
+			return pos;
 		});
-		if (drone == null) {
-			throw new AssertionError("no drones were spawned");
-		}
-		server.runCommand(String.format("tp @a %.2f %.2f %.2f", drone.getX() + side, drone.getY() + above, drone.getZ() + side));
-		server.runCommand(String.format("execute as @p at @p run tp @s ~ ~ ~ facing %.2f %.2f %.2f", drone.getX(), drone.getY(), drone.getZ()));
+		server.runCommand(String.format("tp @a %.2f %.2f %.2f", p[0] + side, p[1] + above, p[2] + side));
+		server.runCommand(String.format("execute as @p at @p run tp @s ~ ~ ~ facing %.2f %.2f %.2f", p[0], p[1], p[2]));
 	}
 
 	/** Copies ../shows/converted/*.dshow (repository) into this test client's droneshows folder. */

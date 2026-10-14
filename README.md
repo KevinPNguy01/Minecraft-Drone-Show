@@ -25,7 +25,7 @@ At night, in any world:
 
 The show appears in front of you, turned to face you, standing on the ground there. With no distance it picks one that fits the whole show on screen. `scale` 0.5 makes it half size.
 
-Drones only reach you inside your render distance. If a show is too big for yours, the mod tells you, and suggests a smaller `scale` that fits. In single-player the commands work without cheats; on a server they need operator permission.
+Your game draws the drones itself from the show data, so shows are visible at any render distance, and everyone in the same dimension sees them in sync. On a server, players need the mod installed to see shows. In single-player the commands work without cheats; on a server they need operator permission.
 
 ## Get shows
 

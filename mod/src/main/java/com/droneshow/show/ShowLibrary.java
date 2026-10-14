@@ -1,10 +1,14 @@
 package com.droneshow.show;
 
 import com.droneshow.DroneShowMod;
+import com.droneshow.network.ShowPayloads;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -14,7 +18,7 @@ import java.util.stream.Stream;
 public class ShowLibrary {
 	public static final String EXTENSION = ".dshow";
 	private final Path folder;
-	private final Map<String, DroneShow> cache = new HashMap<>();
+	private final Map<String, LoadedShow> cache = new HashMap<>();
 
 	public ShowLibrary(Path folder) {
 		this.folder = folder;
@@ -54,20 +58,33 @@ public class ShowLibrary {
 		}
 	}
 
-	public synchronized DroneShow get(String id) throws IOException {
-		DroneShow show = this.cache.get(id);
-		if (show == null) {
+	public synchronized LoadedShow get(String id) throws IOException {
+		LoadedShow loaded = this.cache.get(id);
+		if (loaded == null) {
 			Path file = this.folder.resolve(id + EXTENSION).normalize();
 			if (!file.startsWith(this.folder) || !Files.isRegularFile(file)) {
 				throw new IOException("no show named '" + id + "' in " + this.folder);
 			}
 			long start = System.nanoTime();
-			show = DroneShow.load(id, file);
+			byte[] bytes = Files.readAllBytes(file);
+			if (bytes.length > ShowPayloads.MAX_SHOW_BYTES) {
+				throw new IOException("show file is larger than " + ShowPayloads.MAX_SHOW_BYTES / (1024 * 1024) + " MB");
+			}
+			DroneShow show = DroneShow.load(id, bytes);
+			loaded = new LoadedShow(show, bytes, hash(bytes));
 			DroneShowMod.LOGGER.info("Loaded show '{}': {} drones, {}s, in {} ms",
 				show.name(), show.droneCount(), Math.round(show.durationSeconds()), (System.nanoTime() - start) / 1_000_000);
-			this.cache.put(id, show);
+			this.cache.put(id, loaded);
 		}
-		return show;
+		return loaded;
+	}
+
+	private static String hash(byte[] bytes) {
+		try {
+			return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes), 0, 12);
+		} catch (NoSuchAlgorithmException e) {
+			throw new IllegalStateException(e);
+		}
 	}
 
 	public synchronized void clearCache() {

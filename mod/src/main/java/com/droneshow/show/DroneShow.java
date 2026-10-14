@@ -58,7 +58,12 @@ public record DroneShow(String id, String name, String credit, int rate, int sam
 	}
 
 	public static DroneShow load(String id, Path file) throws IOException {
-		try (InputStream in = new GZIPInputStream(Files.newInputStream(file), 1 << 16);
+		return load(id, Files.readAllBytes(file));
+	}
+
+	/** Parses the bytes of a .dshow file. */
+	public static DroneShow load(String id, byte[] bytes) throws IOException {
+		try (InputStream in = new GZIPInputStream(new java.io.ByteArrayInputStream(bytes), 1 << 16);
 			 Reader reader = new InputStreamReader(in, StandardCharsets.UTF_8);
 			 JsonReader json = new JsonReader(reader)) {
 			String name = id;

@@ -2,20 +2,19 @@ package com.droneshow.command;
 
 import com.droneshow.DroneShowMod;
 import com.droneshow.show.DroneShow;
+import com.droneshow.show.LoadedShow;
 import com.droneshow.show.ShowPlayer;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import java.io.IOException;
-import java.util.Locale;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec2;
@@ -88,13 +87,14 @@ public final class DroneShowCommand {
 	private static int play(CommandContext<CommandSourceStack> ctx, double distance, double scale) {
 		CommandSourceStack source = ctx.getSource();
 		String id = StringArgumentType.getString(ctx, "show");
-		DroneShow show;
+		LoadedShow loaded;
 		try {
-			show = DroneShowMod.LIBRARY.get(id);
+			loaded = DroneShowMod.LIBRARY.get(id);
 		} catch (IOException e) {
 			source.sendFailure(Component.literal("Could not load show '" + id + "': " + e.getMessage()));
 			return 0;
 		}
+		DroneShow show = loaded.show();
 
 		float[] b = show.bounds();
 		if (distance < 0) {
@@ -114,26 +114,13 @@ public final class DroneShowCommand {
 		int ground = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, Mth.floor(x), Mth.floor(z));
 		double y = ground > level.getMinY() ? ground : eye.y;
 
-		ShowPlayer.start(show, level, new Vec3(x, y, z), facing, scale);
+		ShowPlayer.start(loaded, level, new Vec3(x, y, z), facing, scale);
 		double dist = distance;
 		source.sendSuccess(() -> Component.literal("Playing ").append(Component.literal(show.name()).withStyle(ChatFormatting.AQUA))
 			.append(String.format(" - %d drones, %d:%02d, %.0f blocks ahead", show.droneCount(),
 				(int) show.durationSeconds() / 60, (int) show.durationSeconds() % 60, dist)), true);
 		if (!show.credit().isEmpty()) {
 			source.sendSuccess(() -> Component.literal("Show by " + show.credit()).withStyle(ChatFormatting.GRAY), false);
-		}
-		// Drones only reach a player inside their view distance; warn if part of the show will be cut off.
-		if (source.getEntity() instanceof ServerPlayer player) {
-			int viewBlocks = Math.min(player.requestedViewDistance(), source.getServer().getPlayerList().getViewDistance()) * 16;
-			double farthest = distance + Math.max(b[3] - b[0], b[5] - b[2]) * scale / 2;
-			if (farthest > viewBlocks - 16) {
-				// Shrinking the show and its distance together keeps the same framing.
-				double fit = (viewBlocks - 24) / farthest;
-				String tip = String.format(Locale.ROOT,
-					"Some drones are beyond your render distance and won't show. Raise Render Distance to %d+ chunks, or shrink the show: /droneshow play %s %d %.2f",
-					(int) Math.ceil((farthest + 16) / 16), quoteIfNeeded(id), Math.round(distance * fit), Math.floor(scale * fit * 20) / 20);
-				source.sendSuccess(() -> Component.literal(tip).withStyle(ChatFormatting.YELLOW), false);
-			}
 		}
 		return show.droneCount();
 	}
