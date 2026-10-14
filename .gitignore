@@ -1,0 +1,12 @@
+# Gradle / IDE
+mod/.gradle/
+mod/build/
+mod/run/
+mod/out/
+.idea/
+*.iml
+.vscode/
+
+# Show files: third-party licensed (CC BY-NC-ND) - not redistributed from this repo
+shows/source/
+shows/converted/*.dshow

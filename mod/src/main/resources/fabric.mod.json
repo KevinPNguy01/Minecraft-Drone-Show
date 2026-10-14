@@ -1,0 +1,21 @@
+{
+	"schemaVersion": 1,
+	"id": "droneshow",
+	"version": "${version}",
+	"name": "Drone Show",
+	"description": "Import and play real drone light shows in Minecraft.",
+	"authors": ["Kevin"],
+	"license": "MIT",
+	"icon": "assets/droneshow/icon.png",
+	"environment": "*",
+	"entrypoints": {
+		"main": ["com.droneshow.DroneShowMod"],
+		"client": ["com.droneshow.client.DroneShowClient"]
+	},
+	"depends": {
+		"fabricloader": ">=0.19.5",
+		"minecraft": "~26.3",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}

@@ -1,0 +1,13 @@
+{
+	"schemaVersion": 1,
+	"id": "droneshow-test",
+	"version": "1.0.0",
+	"name": "Drone Show tests",
+	"environment": "*",
+	"entrypoints": {
+		"fabric-client-gametest": ["com.droneshow.test.DroneShowClientGameTest"]
+	},
+	"depends": {
+		"droneshow": "*"
+	}
+}
