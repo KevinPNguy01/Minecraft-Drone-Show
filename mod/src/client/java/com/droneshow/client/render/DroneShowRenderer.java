@@ -20,6 +20,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Vector3f;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -35,14 +36,14 @@ public final class DroneShowRenderer {
 	/** Halo width per block of distance from the camera, so the halo keeps a steady size on screen. */
 	private static final float GLOW_PER_BLOCK = 0.045F;
 	private static final float MAX_GLOW_SIZE = 12.0F;
-	/** LED colors whose brightest channel is at or below this count as off. */
-	private static final int OFF_THRESHOLD = 10;
+	/** Halos grow at most this many times the show's typical drone spacing, so dense images stay crisp. */
+	private static final float GLOW_PER_SPACING = 1.6F;
 	private static final int UNLIT_LED = 0xFF2A2A2A;
 
 	private static @Nullable DroneModel model;
 	private static @Nullable ModelPart led;
-	/** One render state per drone: model submissions are drawn later, so states can't be shared within a frame. */
-	private static final Map<ClientShows.ClientShow, DroneRenderState[]> STATES = new IdentityHashMap<>();
+	/** Per-show buffers. Model submissions are drawn later in the frame, so render states can't be shared within it. */
+	private static final Map<ClientShows.ClientShow, Buffers> BUFFERS = new IdentityHashMap<>();
 
 	private DroneShowRenderer() {
 	}
@@ -53,7 +54,7 @@ public final class DroneShowRenderer {
 	}
 
 	private static void submit(LevelRenderContext context) {
-		STATES.keySet().retainAll(ClientShows.active());
+		BUFFERS.keySet().retainAll(ClientShows.active());
 		if (ClientShows.active().isEmpty()) {
 			return;
 		}
@@ -68,6 +69,8 @@ public final class DroneShowRenderer {
 		}
 		CameraRenderState camera = context.levelState().cameraRenderState;
 		Vec3 cam = camera.pos;
+		Vector3f right = camera.orientation.transform(new Vector3f(1.0F, 0.0F, 0.0F));
+		Vector3f up = camera.orientation.transform(new Vector3f(0.0F, 1.0F, 0.0F));
 		float partialTick = context.levelState().worldPartialTicks;
 		float age = level.getGameTime() + partialTick;
 		PoseStack poseStack = context.poseStack();
@@ -81,24 +84,27 @@ public final class DroneShowRenderer {
 			if (show == null || transform == null) {
 				continue;
 			}
-			DroneRenderState[] states = STATES.computeIfAbsent(active, a -> newStates(show.droneCount()));
+			Buffers buffers = BUFFERS.computeIfAbsent(active, a -> new Buffers(show.droneCount()));
 			double seconds = active.seconds(partialTick);
+			int segment = show.segment(seconds);
+			double fraction = show.fraction(segment, seconds);
 			float yaw = transform.audienceYaw();
+			float maxGlow = Math.clamp(show.spacing() * (float) transform.scale() * GLOW_PER_SPACING, GLOW_SIZE, MAX_GLOW_SIZE);
+			int glows = 0;
 			for (int d = 0; d < show.droneCount(); d++) {
-				transform.worldPosition(show, d, seconds, pos);
+				transform.worldPosition(show, d, segment, fraction, pos);
 				double dx = pos[0] - cam.x, dy = pos[1] - cam.y, dz = pos[2] - cam.z;
 				double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
-				int color = show.color(d, seconds);
-				boolean lit = Math.max(color >> 16 & 0xFF, Math.max(color >> 8 & 0xFF, color & 0xFF)) > OFF_THRESHOLD;
+				int color = show.color(d, segment, fraction);
+				boolean lit = DroneShow.isLit(color);
 
-				poseStack.pushPose();
-				poseStack.translate(dx, dy, dz);
 				if (distance < MODEL_DISTANCE) {
-					DroneRenderState state = states[d];
+					DroneRenderState state = buffers.states[d];
 					state.ageInTicks = age + d * 7;
 					blockPos.set(pos[0], pos[1], pos[2]);
 					int light = LightCoordsUtil.pack(level.getBrightness(LightLayer.BLOCK, blockPos), level.getBrightness(LightLayer.SKY, blockPos));
 					poseStack.pushPose();
+					poseStack.translate(dx, dy, dz);
 					poseStack.rotate(Axis.YP.rotationDegrees(yaw));
 					poseStack.scale(-MODEL_SCALE, -MODEL_SCALE, MODEL_SCALE);
 					collector.submitModel(model, state, poseStack, DroneRenderTypes.DRONE_TEXTURE, light, OverlayTexture.NO_OVERLAY, 0);
@@ -107,40 +113,61 @@ public final class DroneShowRenderer {
 					poseStack.popPose();
 				}
 				if (lit) {
-					float size = Math.clamp((float) distance * GLOW_PER_BLOCK, GLOW_SIZE, MAX_GLOW_SIZE);
-					int r = color >> 16 & 0xFF, g = color >> 8 & 0xFF, b = color & 0xFF;
-					poseStack.translate(0.0F, -0.06F, 0.0F);
-					poseStack.rotate(camera.orientation);
-					submitGlow(collector, poseStack, size, r, g, b, 200);
-					// A smaller, whiter core makes the LED look hot instead of flat.
-					submitGlow(collector, poseStack, size * 0.35F, (r + 255) / 2, (g + 255) / 2, (b + 255) / 2, 255);
+					int g = glows * 3;
+					buffers.glowPos[g] = (float) dx;
+					buffers.glowPos[g + 1] = (float) dy - 0.06F;
+					buffers.glowPos[g + 2] = (float) dz;
+					buffers.glowSize[glows] = Math.clamp((float) distance * GLOW_PER_BLOCK, GLOW_SIZE, maxGlow);
+					buffers.glowColor[glows] = color;
+					glows++;
 				}
-				poseStack.popPose();
+			}
+			if (glows > 0) {
+				submitGlows(collector, poseStack, buffers, glows, right, up);
 			}
 		}
 	}
 
-	private static DroneRenderState[] newStates(int n) {
-		DroneRenderState[] states = new DroneRenderState[n];
-		for (int i = 0; i < n; i++) {
-			states[i] = new DroneRenderState();
-		}
-		return states;
-	}
-
-	private static void submitGlow(SubmitNodeCollector collector, PoseStack poseStack, float size, int r, int g, int b, int a) {
-		poseStack.pushPose();
-		poseStack.scale(size, size, size);
+	/** All of a show's halos in one draw: a soft colored halo and a smaller, whiter core per lit drone. */
+	private static void submitGlows(SubmitNodeCollector collector, PoseStack poseStack, Buffers buffers, int count, Vector3f right, Vector3f up) {
+		float rx = right.x(), ry = right.y(), rz = right.z();
+		float ux = up.x(), uy = up.y(), uz = up.z();
 		collector.submitCustomGeometry(poseStack, DroneRenderTypes.GLOW, (pose, buffer) -> {
-			glowVertex(buffer, pose, -0.5F, -0.5F, r, g, b, a, 0.0F, 1.0F);
-			glowVertex(buffer, pose, 0.5F, -0.5F, r, g, b, a, 1.0F, 1.0F);
-			glowVertex(buffer, pose, 0.5F, 0.5F, r, g, b, a, 1.0F, 0.0F);
-			glowVertex(buffer, pose, -0.5F, 0.5F, r, g, b, a, 0.0F, 0.0F);
+			for (int i = 0; i < count; i++) {
+				float x = buffers.glowPos[i * 3], y = buffers.glowPos[i * 3 + 1], z = buffers.glowPos[i * 3 + 2];
+				int c = buffers.glowColor[i];
+				int r = c >> 16 & 0xFF, g = c >> 8 & 0xFF, b = c & 0xFF;
+				float half = buffers.glowSize[i] * 0.5F;
+				quad(buffer, pose, x, y, z, rx * half, ry * half, rz * half, ux * half, uy * half, uz * half, r, g, b, 200);
+				half *= 0.35F;
+				quad(buffer, pose, x, y, z, rx * half, ry * half, rz * half, ux * half, uy * half, uz * half,
+					(r + 255) / 2, (g + 255) / 2, (b + 255) / 2, 255);
+			}
 		});
-		poseStack.popPose();
 	}
 
-	private static void glowVertex(VertexConsumer buffer, PoseStack.Pose pose, float x, float y, int r, int g, int b, int a, float u, float v) {
-		buffer.addVertex(pose, x, y, 0.0F).setUv(u, v).setColor(r, g, b, a);
+	private static void quad(VertexConsumer buffer, PoseStack.Pose pose, float x, float y, float z,
+							 float rx, float ry, float rz, float ux, float uy, float uz, int r, int g, int b, int a) {
+		buffer.addVertex(pose, x - rx - ux, y - ry - uy, z - rz - uz).setUv(0.0F, 1.0F).setColor(r, g, b, a);
+		buffer.addVertex(pose, x + rx - ux, y + ry - uy, z + rz - uz).setUv(1.0F, 1.0F).setColor(r, g, b, a);
+		buffer.addVertex(pose, x + rx + ux, y + ry + uy, z + rz + uz).setUv(1.0F, 0.0F).setColor(r, g, b, a);
+		buffer.addVertex(pose, x - rx + ux, y - ry + uy, z - rz + uz).setUv(0.0F, 0.0F).setColor(r, g, b, a);
+	}
+
+	private static final class Buffers {
+		final DroneRenderState[] states;
+		final float[] glowPos;
+		final float[] glowSize;
+		final int[] glowColor;
+
+		Buffers(int drones) {
+			this.states = new DroneRenderState[drones];
+			for (int i = 0; i < drones; i++) {
+				this.states[i] = new DroneRenderState();
+			}
+			this.glowPos = new float[drones * 3];
+			this.glowSize = new float[drones];
+			this.glowColor = new int[drones];
+		}
 	}
 }

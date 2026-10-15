@@ -29,13 +29,23 @@ public final class ShowTransform {
 
 	/** Writes drone {@code drone}'s world position at {@code seconds} into {@code out}. Not thread-safe. */
 	public void worldPosition(DroneShow show, int drone, double seconds, double[] out) {
-		show.position(drone, seconds, this.scratch);
+		int i = show.segment(seconds);
+		this.worldPosition(show, drone, i, show.fraction(i, seconds), out);
+	}
+
+	/** Same, with the key segment and eased fraction already looked up (see {@link DroneShow#segment}). */
+	public void worldPosition(DroneShow show, int drone, int segment, double fraction, double[] out) {
+		show.position(drone, segment, fraction, this.scratch);
 		double x = (this.scratch[0] - this.centerX) * this.scale;
 		double y = this.scratch[1] * this.scale;
 		double z = (this.scratch[2] - this.centerZ) * this.scale;
 		out[0] = this.originX + x * this.rightX + z * this.towardX;
 		out[1] = this.originY + y;
 		out[2] = this.originZ + x * this.rightZ + z * this.towardZ;
+	}
+
+	public double scale() {
+		return this.scale;
 	}
 
 	/** Yaw in degrees that turns a model's front (-Z) toward the audience. */
