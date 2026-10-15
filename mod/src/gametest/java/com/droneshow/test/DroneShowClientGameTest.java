@@ -20,13 +20,17 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContex
  * Run with ./gradlew runClientGameTest; screenshots land in build/run/clientGameTest/screenshots.
  */
 public class DroneShowClientGameTest implements FabricClientGameTest {
-	/** Show id, distance (-1 = automatic), and the moments (seconds) to photograph. */
+	/** Rainbow streams, sparkles, fan, Great Wall, tiger, dancer, dragon, red dragon, Yanji, banner. */
+	private static final int[] YANBIAN_MOMENTS = {19, 37, 75, 115, 165, 212, 252, 290, 330, 375};
+	/** Show id, distance (-1 = automatic), camera pitch (negative looks up), and the moments (seconds) to photograph. */
 	private static final Object[][] SHOTS = {
-		{"ugcs_20_drones", -1, new int[]{46, 58, 84}},
-		{"ugcs_50_drones", -1, new int[]{78, 109, 141}},
-		{"christmas", -1, new int[]{62, 188}},
+		{"ugcs_20_drones", -1, -25, new int[]{46, 58, 84}},
+		{"ugcs_50_drones", -1, -25, new int[]{78, 109, 141}},
+		{"christmas", -1, -25, new int[]{62, 188}},
 		// About 10 chunks away: twice the test client's render distance.
-		{"christmas", 160, new int[]{188}},
+		{"christmas", 160, -12, new int[]{188}},
+		// 7,598 drones, a few hundred blocks away.
+		{"yanbian_2024", -1, -20, YANBIAN_MOMENTS},
 	};
 
 	@Override
@@ -61,14 +65,18 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 			for (Object[] entry : SHOTS) {
 				String show = (String) entry[0];
 				int distance = (int) entry[1];
-				server.runCommand("tp @a 0 ~ 0 180 " + (distance > 100 ? -12 : -25));
+				if (!Files.exists(DroneShowMod.LIBRARY.folder().resolve(show + ".dshow"))) {
+					DroneShowMod.LOGGER.warn("[test] {} not in shows/converted, skipping", show);
+					continue;
+				}
+				server.runCommand("tp @a 0 ~ 0 180 " + entry[2]);
 				server.runCommand("execute as @p at @p run droneshow play " + show + (distance > 0 ? " " + distance : ""));
 				int active = server.computeOnServer(s -> ShowPlayer.active().size());
 				if (active != 1) {
 					throw new AssertionError("show " + show + " did not start");
 				}
 				waitForShowData(context);
-				for (int t : (int[]) entry[2]) {
+				for (int t : (int[]) entry[3]) {
 					server.runCommand("droneshow seek " + t);
 					context.waitTicks(12);
 					String where = context.computeOnClient(mc -> {

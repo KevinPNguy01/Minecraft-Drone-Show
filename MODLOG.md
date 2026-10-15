@@ -54,6 +54,19 @@ Results: 20 drones 104 s (0.19 MB), 49 drones 250 s (1.4 MB), Christmas 49 drone
 4. Changing `options.renderDistance()` in code needs `options.broadcastOptions()` before the server sees it. Raising it before `waitForChunksRender` makes that wait time out; raise it after the first load.
 5. A Python helper named `inspect.py` in the cwd shadows the stdlib `inspect` module (matplotlib import fails).
 
+## Big shows (v3: dshow/2, generator, 7,598-drone record recreation)
+- `dshow/2`: shared key `times` + per-segment `ease` (0 linear, 1 smoothstep), positions and colors blended. 49 keys hold a 7.3-minute 7,598-drone show in 1.4 MB (9.3 MB JSON). `dshow/1` loads into the same model (times = i/rate, colors snap).
+- Renderer: segment/fraction looked up once per show per frame; all halos of a show go in one `submitCustomGeometry` call (camera right/up vectors from `camera.orientation`), buffers reused per show. Halo size is capped at 1.6x the show's typical drone spacing (median nearest lit neighbor over 8 moments, computed at load) so dense pictures stay crisp; sparse shows keep the old 12-block cap.
+- `generator/dronegen.py` (numpy + Pillow): image -> weights (brightness above sky, polygon masks, color filters), blue-noise sampling with a cell-grid repulsion, min spacing enforced by widening thin strokes, colors from brightness-weighted local average with a saturation boost, `assign` = greedy over k nearest + vectorized pairwise swaps (squared distance, so straight simultaneous paths don't cross), `Timeline` with `fly_to`/`key`/`hold`.
+- `generator/yanbian_2024.py`: the Guinness record show (Yanji, 3 Sept 2024, DAMODA). No flight data exists publicly; formations are traced from the official GWR video (Facebook embed, 184 s, 1280x720) captured as 2x2 tiles at 2x zoom in the browser pane. Order follows the video: rainbow streams, sparkles, fan with text, Great Wall + CHINA heart + 爱我中华, tiger (record image, held 37 s, all 7,598 drones), long-sleeve dancer, dragon, red dragon, 延吉 ringed by four panels, red banner 庆祝延边朝鲜族自治州成立72周年 written character by character with a blue firework, sparkles, landing into 12-drone takeoff boxes. The azalea isn't in the video's cut, so it's missing.
+- Frames live in `shows/source/yanbian/frames` (gitignored). Formations are about 300 x 190 blocks, 40-230 blocks up, drones about 1 block apart. Generation takes ~7 min (mostly assignment).
+
+## Gotchas (big shows)
+6. 7,598 drones on thin traced strokes at real image scale end up 0.3 blocks apart (stacked). Enforce a minimum spacing and let strokes widen; that also sets how big the pictures must be.
+7. Halos sized for sparse shows (up to 12 blocks) turn a dense image into a white sheet with additive blending; cap them by drone spacing.
+8. The camera far plane is max(4 x render distance, cloud range x 16) = 2048 blocks with default clouds, so a 330-block-away show is fine at any render distance unless the player lowers cloud range below ~25 chunks.
+
 ## Next ideas
+- Use the full-resolution GWR tiger photo (5280x3956) for the record formation.
 - Import Skybrush `.skyc` directly and Skybrush/Blender CSV exports.
 - Music sync (play a sound file with the show).

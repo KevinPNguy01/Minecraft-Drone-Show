@@ -50,6 +50,23 @@ Gzipped JSON, one sample per drone every 1/`rate` seconds:
 
 Positions are in blocks (meters), Y up, with the lowest point of the show at y = 0. The audience stands on +Z looking toward -Z. Colors are `0xRRGGBB`; black means the LED is off.
 
+`dshow/2` stores key moments instead of a fixed rate, so big shows stay small (a formation held for 30 seconds costs two keys). `times` lists the key times in seconds, `ease` has one entry per gap between keys (`0` linear, `1` smoothstep), and each drone has one position and one color per key. Positions and colors blend between keys.
+
+```json
+{"format": "dshow/2", "name": "...", "credit": "...", "times": [0, 3, 7.5], "ease": [0, 1],
+ "drones": [{"name": "0", "pos": [x0, y0, z0, x1, y1, z1, x2, y2, z2], "color": [0, 16711680, 16711680]}]}
+```
+
+## Generate shows
+
+`generator/dronegen.py` builds `dshow/2` shows from pictures and text. It turns an image into evenly spaced drones that follow the image's brightness and colors, matches drones to their next spots so flight paths stay short and don't cross, and writes the keys. It needs Python with numpy and Pillow.
+
+`generator/yanbian_2024.py` recreates the [7,598-drone world record show](https://www.guinnessworldrecords.com/news/commercial/2024/9/7598-drones-set-new-world-record-with-stunning-aerial-display) over Yanji, China (3 September 2024, DAMODA). Its flight files were never published, so the formations are traced from frames of the Guinness World Records video, in the video's order, with all 7,598 drones and the record tiger held for 37 seconds. Takeoff from 12-drone boxes, transitions, sparkles, the banner text and landing are generated. The frames aren't in this repository; the script's docstring says which ones it expects.
+
+```
+python generator/yanbian_2024.py shows/source/yanbian/frames shows/converted/yanbian_2024.dshow --preview shows/source/yanbian/preview
+```
+
 ## Build and test
 
 Needs JDK 25.

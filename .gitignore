@@ -10,3 +10,4 @@ mod/out/
 # Show files: third-party licensed (CC BY-NC-ND) - not redistributed from this repo
 shows/source/
 shows/converted/*.dshow
+__pycache__/
