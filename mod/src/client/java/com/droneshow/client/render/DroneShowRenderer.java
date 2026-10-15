@@ -37,7 +37,7 @@ public final class DroneShowRenderer {
 	private static final float GLOW_PER_BLOCK = 0.045F;
 	private static final float MAX_GLOW_SIZE = 12.0F;
 	/** Halos grow at most this many times the show's typical drone spacing, so dense images stay crisp. */
-	private static final float GLOW_PER_SPACING = 1.6F;
+	private static final float GLOW_PER_SPACING = 1.0F;
 	private static final int UNLIT_LED = 0xFF2A2A2A;
 
 	private static @Nullable DroneModel model;

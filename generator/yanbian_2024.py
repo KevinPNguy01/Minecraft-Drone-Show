@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 import dronegen as dg
 
@@ -58,16 +58,20 @@ SCENES = {
 # How each traced picture becomes a 3D shape. The video and photo only show the audience's view, so depth is built
 # from the outline: "body" puts drones on the front and back surfaces of a rounded body (a tube as thick as it is
 # wide, times `body`), "wave" also swings it forward and back along its length (a dragon's coils), "landscape"
-# tilts the scene so its bottom comes toward the audience, "bowl" curves it like an opening flower.
+# tilts the scene so its bottom comes toward the audience, "bowl" curves it like an opening flower, "flat_above"
+# keeps everything above that pixel row (lettering) as flat extruded text.
+# FRONT of the drones (those on the picture's brightest lines) go on the front surface, the rest on the back, so
+# lines stay crisp from the audience instead of doubling up with the back surface seen in perspective.
 SHAPES = {
     "fan": {"bowl": 45.0},
-    "wall": {"body": 0.8, "landscape": 70.0},
-    "dancer": {"body": 0.8},
-    "dragon": {"body": 1.0, "wave": (30.0, 230.0)},
-    "dragon2": {"body": 0.9, "wave": (22.0, 170.0)},
+    "wall": {"body": 0.45, "flat_above": 318},
+    "dancer": {"body": 0.7},
+    "dragon": {"body": 0.8, "wave": (26.0, 230.0)},
+    "dragon2": {"body": 0.75, "wave": (18.0, 170.0)},
 }
-TIGER_DEPTH = 1.3
-ROCK_DEPTH = 1.2
+FRONT = 0.7
+TIGER_DEPTH = 1.1
+ROCK_DEPTH = 1.0
 TEXT_DEPTH = 1.5
 
 
@@ -77,7 +81,11 @@ def shape_depth(w, pts, k, shape, rng, pos):
     z = np.zeros(len(pts))
     if "body" in shape:
         m, s = dg.silhouette(w)
-        z += dg.two_sided(dg.depth_at(dg.body_depth(m), s, pts) * k * shape["body"], rng)
+        z += dg.two_sided(dg.depth_at(dg.body_depth(m), s, pts) * k * shape["body"], rng,
+                          front=FRONT, rank=dg.weights_at(w, pts))
+    if "flat_above" in shape:
+        text = pts[:, 1] < shape["flat_above"]
+        z[text] = dg.two_sided(np.full(int(text.sum()), TEXT_DEPTH), rng)
     if "wave" in shape:
         amp, length = shape["wave"]
         z += amp * np.sin(2 * math.pi * pos[:, 0] / length)
@@ -161,22 +169,82 @@ def tiger_from_photo(path, rng):
     z = np.where(on_rock,
                  dg.depth_at(dg.body_depth(rock_m), rs, pts) * k * ROCK_DEPTH,
                  dg.depth_at(dg.body_depth(tiger_m), ts, pts) * k * TIGER_DEPTH)
-    pos[:, 2] = dg.two_sided(z, rng)
+    pos[:, 2] = dg.two_sided(z, rng, front=FRONT, rank=dg.weights_at(w, pts))
     return pos, col, len(dots)
+
+
+WALL_TEXT_ROW = 318
+
+
+def wall_lettering(rgb, rng):
+    """Redraws the Great Wall scene's top band, which the video shows too blurred to trace: a red heart outline
+    around "CHINA" in a dotted ring with five yellow stars, 爱我中华 (爱我中 red, 华 yellow) and purple sparkles above,
+    at the positions and colors of the video frame (0:40, stitched 1600x900 coordinates).
+
+    Returns the frame with the band redrawn, and the lettering separately as (text, font, height px, center px,
+    color): it is written as dot-matrix text (see traced_scene), since sampled text this small blurs together."""
+    out = rgb.copy()
+    out[:WALL_TEXT_ROW] = 0
+    s = 2  # draw at 2x and shrink, for smooth strokes
+    im = Image.new("RGB", (1600 * s, WALL_TEXT_ROW * s))
+    d = ImageDraw.Draw(im)
+    # Heart outline.
+    t = np.linspace(0, 2 * math.pi, 400)
+    hx = 16 * np.sin(t) ** 3
+    hy = 13 * np.cos(t) - 5 * np.cos(2 * t) - 2 * np.cos(3 * t) - np.cos(4 * t)
+    heart = [((615 + 4.6 * x) * s, (232 - 4.6 * y) * s) for x, y in zip(hx, hy)]
+    d.line(heart + [heart[0]], fill=(255, 40, 60), width=5 * s)
+    # Dotted ring around the word.
+    for a in np.linspace(0, 2 * math.pi, 70, endpoint=False):
+        x, y = 616 + 128 * math.cos(a), 255 + 40 * math.sin(a)
+        d.ellipse([(x - 2.5) * s, (y - 2.5) * s, (x + 2.5) * s, (y + 2.5) * s], fill=(170, 190, 255))
+    # Five yellow stars.
+    for cx, cy, r in [(535, 207, 17), (662, 213, 16), (497, 272, 15), (620, 300, 17), (745, 262, 14)]:
+        pts = []
+        for i in range(10):
+            a = -math.pi / 2 + i * math.pi / 5
+            rr = r if i % 2 == 0 else r * 0.42
+            pts.append(((cx + rr * math.cos(a)) * s, (cy + rr * math.sin(a)) * s))
+        d.line(pts + [pts[0]], fill=(255, 220, 60), width=3 * s)
+    # The heart's line passes behind CHINA; leave room for the letters.
+    d.rectangle([512 * s, 234 * s, 658 * s, 276 * s], fill=(0, 0, 0))
+    texts = [("CHINA", "C:/Windows/Fonts/ariblk.ttf", 38, (585, 255), 0x78E1FF)]
+    for ch, x, col in [("爱", 790, 0xFF1E32), ("我", 882, 0xFF1E32), ("中", 974, 0xFF2850), ("华", 1066, 0xFFD746)]:
+        texts.append((ch, FONT, 80, (x, 222), col))
+    # Sparkles over the lettering.
+    for _ in range(170):
+        x, y = rng.uniform(600, 1010), rng.uniform(110, 175)
+        c = [(150, 110, 255), (210, 190, 255), (120, 120, 255)][rng.integers(0, 3)]
+        d.ellipse([(x - 2) * s, (y - 2) * s, (x + 2) * s, (y + 2) * s], fill=c)
+    band = np.asarray(im.resize((1600, WALL_TEXT_ROW), Image.LANCZOS))
+    out[:WALL_TEXT_ROW] = band
+    return out, texts
 
 
 def traced_scene(frames, name, rng):
     rgb = stitch(frames, name)
+    texts = []
+    if name == "wall":
+        rgb, texts = wall_lettering(rgb, rng)
     keep, drop = SCENES[name]
     mask = dg.polygon_mask((1600, 900), keep, drop)
     w = dg.image_weights(rgb, mask)
     box = dg.bbox(w)
     k = frame_scale(box)
-    pts = dg.sample_points(w, N, rng, min_spacing=MIN_SPACING / k)
+    # Lettering as dot-matrix text: one drone per pixel of the text rendered at the drone spacing.
+    text_pos, text_col = [], []
+    for text, font, height, center, color in texts:
+        g = dg.grid_text(text, font, rows=max(8, round(height * k / MIN_SPACING)), spacing=MIN_SPACING)
+        g += fit_frame(np.array([center], dtype=np.float64), box)[0]
+        g[:, 2] = dg.two_sided(np.full(len(g), TEXT_DEPTH), rng)
+        text_pos.append(g)
+        text_col.append(np.full(len(g), color))
+    n_text = sum(len(g) for g in text_pos)
+    pts = dg.sample_points(w, N - n_text, rng, min_spacing=MIN_SPACING / k)
     col = dg.point_colors(rgb, w, pts, radius=2)
     pos = fit_frame(pts, box)
     pos[:, 2] = shape_depth(w, pts, k, SHAPES[name], rng, pos)
-    return pos, col
+    return np.concatenate([pos] + text_pos), np.concatenate([col] + text_col)
 
 
 def component(rgb, polygon, color_filter, count, rng, center, height, threshold=0.16, shape=None, z=0.0):
@@ -195,7 +263,8 @@ def component(rgb, polygon, color_filter, count, rng, center, height, threshold=
 def yanji_scene(frames, rng):
     """延吉 in the middle, ringed by four panels: 幸福延吉 (a family in hanbok), the city skyline,
     绿美延吉 (mountains and a wind turbine), 智慧延吉 (a circuit tree), joined by a dotted ring. As in the real show the
-    panels stand around a ring in 3D: family left, mountains right, skyline at the back, tree at the front."""
+    panels stand around a ring in 3D: family left, mountains right, skyline at the back (raised), tree at the front
+    (lowered), so from the ground neither covers the text."""
     big = stitch(frames, "yanji")
     family = load(frames / "family.jpg")
     mountains = load(frames / "mountains.jpg")
@@ -205,11 +274,11 @@ def yanji_scene(frames, rng):
         # image, polygon, filter, share, center, height, 3D shape (None = extruded text), depth
         (big, [(570, 288), (765, 288), (765, 430), (570, 430)], blue_purple, 0.17, (-21, 112), 34, None, 0),  # 延
         (big, [(772, 262), (910, 262), (910, 420), (772, 420)], blue_purple, 0.13, (21, 112), 35, None, 0),  # 吉
-        (big, [(578, 48), (872, 48), (872, 197), (578, 197)], None, 0.17, (0, 160), 30, relief, -55),  # skyline
+        (big, [(578, 48), (872, 48), (872, 197), (578, 197)], None, 0.17, (0, 168), 30, relief, -30),  # skyline
         (family, [(262, 108), (522, 108), (522, 442), (262, 442)], None, 0.21, (-80, 105), 66, relief, 0),
         (mountains, [(160, 178), (470, 178), (470, 238), (412, 238), (402, 340), (395, 378), (160, 378)],
          not_street_light, 0.15, (80, 108), 42, relief, 0),
-        (big, [(432, 492), (705, 492), (705, 708), (432, 708)], cyan_or_blue, 0.17, (0, 60), 36, relief, 55),  # tree
+        (big, [(432, 492), (705, 492), (705, 708), (432, 708)], cyan_or_blue, 0.17, (0, 50), 36, relief, 30),  # tree
     ]
     total = N - ring_n
     counts = [int(round(p[3] * total)) for p in parts]
@@ -227,7 +296,7 @@ def yanji_scene(frames, rng):
     # A ring through the four panels, tipped toward the audience so it reads as an ellipse from the front.
     ring[:, 0] = 112 * s * np.cos(a)
     ring[:, 1] = FRAME_CENTER[1] - 66 * s * np.sin(a)
-    ring[:, 2] = 55 * s * np.sin(a)
+    ring[:, 2] = 30 * s * np.sin(a)
     pos.append(ring)
     col.append(np.full(ring_n, 0xE8E8F0))
     return np.concatenate(pos), np.concatenate(col)

@@ -88,6 +88,21 @@ def text_weights(lines, font_path, size, line_gap=1.25, align="left"):
     return np.asarray(im).astype(np.float64) / 255.0, boxes
 
 
+def grid_text(text, font_path, rows, spacing=1.0, threshold=0.45):
+    """Dot-matrix text, the way drone shows write it: the text rendered `rows` pixels tall, one drone per lit
+    pixel, `spacing` blocks apart. Returns m x 3 positions (x right, y up, z 0) centered on the origin."""
+    font = ImageFont.truetype(font_path, rows)
+    l, t, r, b = font.getbbox(text)
+    im = Image.new("L", (r - l + 4, b - t + 4), 0)
+    ImageDraw.Draw(im).text((2 - l, 2 - t), text, font=font, fill=255)
+    a = np.asarray(im).astype(np.float64) / 255.0
+    ys, xs = np.nonzero(a > threshold)
+    out = np.zeros((len(xs), 3))
+    out[:, 0] = (xs - (xs.min() + xs.max()) / 2) * spacing
+    out[:, 1] = ((ys.min() + ys.max()) / 2 - ys) * spacing
+    return out
+
+
 def sample_points(weights, n, rng, iterations=60, min_weight=0.12, min_spacing=0.0, fixed=None):
     """Spreads n points over an image so their density follows `weights`, evenly spaced (blue noise).
 
@@ -212,9 +227,25 @@ def depth_at(depth, scale, pts):
     return depth[yi, xi] / scale
 
 
-def two_sided(z, rng):
-    """Puts each point on the front or back surface of a body of half-thickness z."""
-    return z * rng.choice([-1.0, 1.0], size=len(z))
+def two_sided(z, rng, front=0.5, rank=None):
+    """Puts each point on the front or back surface of a body of half-thickness z.
+
+    With `rank` (e.g. how bright the picture is under each point), the highest-ranked `front` share goes on the
+    front surface, so the picture's lines stay crisp from the audience and the back is fill; otherwise sides
+    are random with probability `front`.
+    """
+    if rank is None:
+        sign = np.where(rng.random(len(z)) < front, 1.0, -1.0)
+    else:
+        order = np.argsort(-(np.asarray(rank, dtype=np.float64) + rng.random(len(z)) * 1e-6))
+        sign = -np.ones(len(z))
+        sign[order[:int(round(front * len(z)))]] = 1.0
+    return z * sign
+
+
+def weights_at(weights, pts):
+    h, w = weights.shape
+    return weights[np.clip(pts[:, 1].astype(int), 0, h - 1), np.clip(pts[:, 0].astype(int), 0, w - 1)]
 
 
 def detect_dots(rgb, mask, blur=2.0, radius=5, threshold=0.3):
