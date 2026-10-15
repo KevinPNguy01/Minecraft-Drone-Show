@@ -68,6 +68,14 @@ Results: 20 drones 104 s (0.19 MB), 49 drones 250 s (1.4 MB), Christmas 49 drone
 
 - Tiger from the GWR photo (5280x3956, `shows/source/yanbian/photo/tiger-photo.jpg`, crop 1680,360-3720,2522): `detect_dots` (Gaussian blur 2, peaks 5 px apart, brightness > 0.3) finds 4,810 individual drone lights at their photographed positions; `sample_points(fixed=...)` places the other 2,788 in the overlapping clumps. Colors come from a 7 px halo average because the dot centers are overexposed white. Tiger is 225 blocks tall.
 
+- 3D formations (user asked for 3D shapes, not flat pictures). Depth is built from outlines: `silhouette` (strokes closed, holes under 0.4% of the image filled so the space inside a dragon's loop stays open), `body_depth` (distance to the outline d, local radius R spread inward from the ridge with decay 0.45, half-thickness sqrt(d(2R-d)) = circular cross-section), `two_sided` (front or back surface). Per scene in `SHAPES`: body factor, dragon coil wave, landscape tilt (wall), bowl (fan). Tiger: cliff (warm white lights) and tiger are separate bodies, depth 1.2 and 1.3. Yanji: skyline panel 55 blocks back, tree 55 forward, ring tipped into depth. Text extruded +-1.5.
+- `view_distance` in dshow/2 (260 for Yanbian) overrides the automatic play distance, which came to ~410 blocks once the show had depth.
+- Verified in game: the client gametest also shoots the wall, tiger, dancer, both dragons and Yanji from 45 degrees and from the side.
+
+## Gotchas (3D)
+9. `ImageDraw.floodfill` silently does nothing on an image made by `Image.fromarray` from a numpy array; `.copy()` it first.
+10. Iterative erosion with edge-padded blur never removes a shape that touches the image border (infinite loop); pad with "outside".
+
 ## Next ideas
 - Import Skybrush `.skyc` directly and Skybrush/Blender CSV exports.
 - Music sync (play a sound file with the show).

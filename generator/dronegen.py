@@ -137,6 +137,86 @@ def sample_points(weights, n, rng, iterations=60, min_weight=0.12, min_spacing=0
     return pts
 
 
+# ---------------------------------------------------------------- depth (2D picture -> 3D shape)
+
+
+def _shift_max(a, r=1):
+    p = np.pad(a, r, mode="edge")
+    out = a.copy()
+    for dy in range(-r, r + 1):
+        for dx in range(-r, r + 1):
+            out = np.maximum(out, p[r + dy:r + dy + a.shape[0], r + dx:r + dx + a.shape[1]])
+    return out
+
+
+def silhouette(weights, min_weight=0.12, close=4, max_side=480, max_hole=0.004):
+    """Solid outline of a line drawing: strokes closed together and small holes filled (a hole bigger than
+    max_hole of the image, like the space inside a dragon's loop, stays open). Computed on a copy shrunk to
+    max_side pixels; returns (mask, scale) where scale = small / original."""
+    h, w = weights.shape
+    scale = min(1.0, max_side / max(h, w))
+    small = np.asarray(Image.fromarray((weights * 255).astype(np.uint8)).resize(
+        (max(1, int(w * scale)), max(1, int(h * scale))), Image.BILINEAR)).astype(np.float64) / 255.0
+    m = small > min_weight * 0.6
+    m = box_blur(m.astype(np.float64), close) > 1e-9
+    # Holes: background the outside can't reach. Fill each one that's small enough.
+    im = Image.fromarray(np.pad(m, 1).astype(np.uint8) * 255).copy()  # floodfill ignores numpy-backed images
+    ImageDraw.floodfill(im, (0, 0), 128)
+    a = np.asarray(im).copy()
+    limit = max_hole * m.size
+    while True:
+        ys, xs = np.nonzero(a == 0)
+        if len(ys) == 0:
+            break
+        im = Image.fromarray(a).copy()
+        ImageDraw.floodfill(im, (int(xs[0]), int(ys[0])), 64)
+        b = np.asarray(im)
+        hole = b == 64
+        a[hole] = 255 if hole.sum() <= limit else 128
+    filled = a[1:-1, 1:-1] == 255
+    m = box_blur(filled.astype(np.float64), close) > 1 - 1e-9
+    return m, scale
+
+
+def body_depth(mask, decay=0.45):
+    """Half-thickness of a rounded body with this outline, per pixel of `mask` (in mask pixels).
+
+    Each point is treated as lying on a tube whose radius is the local width of the shape (a leg is thin, a torso
+    thick): d = distance to the outline, R = local radius, thickness sqrt(d (2R - d)) is a circular cross-section.
+    """
+    d = np.zeros(mask.shape)
+    cur = mask.copy()
+    while cur.any():
+        d[cur] += 1.0
+        # Erode by one pixel; outside the image counts as outside the shape.
+        p = np.pad(cur, 1)
+        nxt = cur.copy()
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                nxt &= p[1 + dy:1 + dy + cur.shape[0], 1 + dx:1 + dx + cur.shape[1]]
+        cur = nxt
+    r = d.copy()
+    for _ in range(int(d.max() / decay) + 2):
+        nr = np.where(mask, np.maximum(r, _shift_max(r) - decay), 0.0)
+        if np.array_equal(nr, r):
+            break
+        r = nr
+    return np.sqrt(np.maximum(d * (2 * r - d), 0.0))
+
+
+def depth_at(depth, scale, pts):
+    """Samples a body_depth map (computed at `scale`) at original-resolution points; result in original pixels."""
+    h, w = depth.shape
+    xi = np.clip((pts[:, 0] * scale).astype(int), 0, w - 1)
+    yi = np.clip((pts[:, 1] * scale).astype(int), 0, h - 1)
+    return depth[yi, xi] / scale
+
+
+def two_sided(z, rng):
+    """Puts each point on the front or back surface of a body of half-thickness z."""
+    return z * rng.choice([-1.0, 1.0], size=len(z))
+
+
 def detect_dots(rgb, mask, blur=2.0, radius=5, threshold=0.3):
     """Finds individual drone lights in a sharp photo: local brightness peaks at least `radius` pixels apart.
 
@@ -374,7 +454,7 @@ class Timeline:
         self.key(duration, targets[perm], np.asarray(colors)[perm])
         return perm
 
-    def write(self, path, name, credit):
+    def write(self, path, name, credit, view_distance=None):
         times = [round(t, 3) for t in self.times]
         P = np.stack(self.keys_pos, axis=1)  # n x K x 3
         C = np.stack(self.keys_col, axis=1)  # n x K
@@ -387,6 +467,9 @@ class Timeline:
             })
         data = {"format": "dshow/2", "name": name, "credit": credit, "times": times, "ease": self.ease,
                 "drones": drones}
+        if view_distance:
+            # How far from the show's center the audience should stand (blocks); /droneshow play uses it.
+            data["view_distance"] = view_distance
         raw = json.dumps(data, separators=(",", ":")).encode("utf-8")
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         with gzip.open(path, "wb", compresslevel=9) as f:
@@ -397,12 +480,16 @@ class Timeline:
 # ---------------------------------------------------------------- previews
 
 
-def render_preview(pos, col, path, size=(1200, 760), bounds=(-160, 30, 160, 240)):
-    """Front view of one moment: what the audience sees, as glowing dots on black."""
+def render_preview(pos, col, path, size=(1200, 760), bounds=(-160, 30, 160, 240), yaw=0.0):
+    """One moment as glowing dots on black, seen from the audience (yaw 0) or from `yaw` degrees around to
+    the right (90 = from the right side). Back-to-front order doesn't matter: lights add up."""
     w, h = size
     x0, y0, x1, y1 = bounds
     img = np.zeros((h, w, 3))
     lit = col > 0
+    a = math.radians(yaw)
+    x = pos[:, 0] * math.cos(a) - pos[:, 2] * math.sin(a)
+    pos = np.stack([x, pos[:, 1], pos[:, 2]], axis=1)
     px = ((pos[lit, 0] - x0) / (x1 - x0) * (w - 1)).astype(int)
     py = ((y1 - pos[lit, 1]) / (y1 - y0) * (h - 1)).astype(int)
     c = np.stack([(col[lit] >> 16) & 255, (col[lit] >> 8) & 255, col[lit] & 255], axis=1) / 255.0

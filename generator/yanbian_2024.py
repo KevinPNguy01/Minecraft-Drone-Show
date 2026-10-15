@@ -35,6 +35,8 @@ FRAME_CENTER = (0.0, 135.0)
 FRAME_W, FRAME_H = 300.0, 190.0
 MIN_SPACING = 1.0
 PARK_Z = -25.0
+# Where /droneshow play puts the audience: close enough that the pictures fill the view, looking up.
+VIEW_DISTANCE = 260.0
 
 SCENES = {
     # name: polygons to keep, polygons to drop (stitched 1600x900 frame coordinates)
@@ -51,6 +53,42 @@ SCENES = {
                [[(948, 522), (1010, 528), (1110, 580), (1250, 650), (1250, 720), (940, 600)]]),
     "dragon2": ([[(440, 50), (1270, 50), (1270, 738), (440, 738)]], []),
 }
+
+
+# How each traced picture becomes a 3D shape. The video and photo only show the audience's view, so depth is built
+# from the outline: "body" puts drones on the front and back surfaces of a rounded body (a tube as thick as it is
+# wide, times `body`), "wave" also swings it forward and back along its length (a dragon's coils), "landscape"
+# tilts the scene so its bottom comes toward the audience, "bowl" curves it like an opening flower.
+SHAPES = {
+    "fan": {"bowl": 45.0},
+    "wall": {"body": 0.8, "landscape": 70.0},
+    "dancer": {"body": 0.8},
+    "dragon": {"body": 1.0, "wave": (30.0, 230.0)},
+    "dragon2": {"body": 0.9, "wave": (22.0, 170.0)},
+}
+TIGER_DEPTH = 1.3
+ROCK_DEPTH = 1.2
+TEXT_DEPTH = 1.5
+
+
+def shape_depth(w, pts, k, shape, rng, pos):
+    """Depth (blocks, + toward the audience) for points `pts` (pixels) of picture weights `w`; `pos` is their
+    flat world position, `k` blocks per pixel."""
+    z = np.zeros(len(pts))
+    if "body" in shape:
+        m, s = dg.silhouette(w)
+        z += dg.two_sided(dg.depth_at(dg.body_depth(m), s, pts) * k * shape["body"], rng)
+    if "wave" in shape:
+        amp, length = shape["wave"]
+        z += amp * np.sin(2 * math.pi * pos[:, 0] / length)
+    if "landscape" in shape:
+        y0, y1 = pos[:, 1].min(), pos[:, 1].max()
+        z += ((y0 + y1) / 2 - pos[:, 1]) / (y1 - y0) * shape["landscape"]
+    if "bowl" in shape:
+        cx, cy = pos[:, 0].mean(), pos[:, 1].mean()
+        r2 = ((pos[:, 0] - cx) / (FRAME_W / 2)) ** 2 + ((pos[:, 1] - cy) / (FRAME_H / 2)) ** 2
+        z += shape["bowl"] * (r2 - 0.5)
+    return z
 
 
 def blue_purple(r, g, b):
@@ -109,7 +147,22 @@ def tiger_from_photo(path, rng):
     pts = np.concatenate([dots, extra])
     col = dg.point_colors(rgb, w, pts, radius=7, saturation=1.6)
     center = (0.0, FRAME_CENTER[1] - FRAME_H / 2 + TIGER_HEIGHT / 2)
-    return dg.place(pts, box, center, height=TIGER_HEIGHT), col, len(dots)
+    pos = dg.place(pts, box, center, height=TIGER_HEIGHT)
+
+    # 3D: the cliff (warm white lights) and the tiger (purple, cyan, white) are separate solid bodies.
+    f = dg.box_blur(rgb.astype(np.float64) / 255.0, 4)
+    warm = (f[..., 0] > f[..., 2] + 0.03) & (f.max(axis=2) > 0.12)
+    rock_mask = dg.box_blur(warm.astype(np.float64), 6) > 0.05
+    xi = np.clip(pts[:, 0].astype(int), 0, rgb.shape[1] - 1)
+    yi = np.clip(pts[:, 1].astype(int), 0, rgb.shape[0] - 1)
+    on_rock = rock_mask[yi, xi]
+    rock_m, rs = dg.silhouette(np.where(rock_mask, w, 0.0), close=5, max_hole=0.05)
+    tiger_m, ts = dg.silhouette(np.where(rock_mask, 0.0, w), close=4)
+    z = np.where(on_rock,
+                 dg.depth_at(dg.body_depth(rock_m), rs, pts) * k * ROCK_DEPTH,
+                 dg.depth_at(dg.body_depth(tiger_m), ts, pts) * k * TIGER_DEPTH)
+    pos[:, 2] = dg.two_sided(z, rng)
+    return pos, col, len(dots)
 
 
 def traced_scene(frames, name, rng):
@@ -118,12 +171,15 @@ def traced_scene(frames, name, rng):
     mask = dg.polygon_mask((1600, 900), keep, drop)
     w = dg.image_weights(rgb, mask)
     box = dg.bbox(w)
-    pts = dg.sample_points(w, N, rng, min_spacing=MIN_SPACING / frame_scale(box))
+    k = frame_scale(box)
+    pts = dg.sample_points(w, N, rng, min_spacing=MIN_SPACING / k)
     col = dg.point_colors(rgb, w, pts, radius=2)
-    return fit_frame(pts, box), col
+    pos = fit_frame(pts, box)
+    pos[:, 2] = shape_depth(w, pts, k, SHAPES[name], rng, pos)
+    return pos, col
 
 
-def component(rgb, polygon, color_filter, count, rng, center, height, threshold=0.16):
+def component(rgb, polygon, color_filter, count, rng, center, height, threshold=0.16, shape=None, z=0.0):
     h, w_ = rgb.shape[:2]
     mask = dg.polygon_mask((w_, h), [polygon])
     w = dg.image_weights(rgb, mask, threshold=threshold, color_filter=color_filter)
@@ -131,25 +187,29 @@ def component(rgb, polygon, color_filter, count, rng, center, height, threshold=
     k = height / (box[3] - box[1])
     pts = dg.sample_points(w, count, rng, min_spacing=MIN_SPACING / k)
     col = dg.point_colors(rgb, w, pts, radius=2)
-    return dg.place(pts, box, center, height=height), col
+    pos = dg.place(pts, box, center, height=height)
+    pos[:, 2] = z + (shape_depth(w, pts, k, shape, rng, pos) if shape else dg.two_sided(np.full(count, TEXT_DEPTH), rng))
+    return pos, col
 
 
 def yanji_scene(frames, rng):
     """延吉 in the middle, ringed by four panels: 幸福延吉 (a family in hanbok), the city skyline,
-    绿美延吉 (mountains and a wind turbine), 智慧延吉 (a circuit tree), joined by a dotted ring."""
+    绿美延吉 (mountains and a wind turbine), 智慧延吉 (a circuit tree), joined by a dotted ring. As in the real show the
+    panels stand around a ring in 3D: family left, mountains right, skyline at the back, tree at the front."""
     big = stitch(frames, "yanji")
     family = load(frames / "family.jpg")
     mountains = load(frames / "mountains.jpg")
     ring_n = 420
+    relief = {"body": 0.3}
     parts = [
-        # image, polygon, filter, share, center, height
-        (big, [(570, 288), (765, 288), (765, 430), (570, 430)], blue_purple, 0.17, (-21, 112), 34),  # 延
-        (big, [(772, 262), (910, 262), (910, 420), (772, 420)], blue_purple, 0.13, (21, 112), 35),  # 吉
-        (big, [(578, 48), (872, 48), (872, 197), (578, 197)], None, 0.17, (0, 160), 30),  # skyline
-        (family, [(262, 108), (522, 108), (522, 442), (262, 442)], None, 0.21, (-80, 105), 66),
+        # image, polygon, filter, share, center, height, 3D shape (None = extruded text), depth
+        (big, [(570, 288), (765, 288), (765, 430), (570, 430)], blue_purple, 0.17, (-21, 112), 34, None, 0),  # 延
+        (big, [(772, 262), (910, 262), (910, 420), (772, 420)], blue_purple, 0.13, (21, 112), 35, None, 0),  # 吉
+        (big, [(578, 48), (872, 48), (872, 197), (578, 197)], None, 0.17, (0, 160), 30, relief, -55),  # skyline
+        (family, [(262, 108), (522, 108), (522, 442), (262, 442)], None, 0.21, (-80, 105), 66, relief, 0),
         (mountains, [(160, 178), (470, 178), (470, 238), (412, 238), (402, 340), (395, 378), (160, 378)],
-         not_street_light, 0.15, (80, 108), 42),
-        (big, [(432, 492), (705, 492), (705, 708), (432, 708)], cyan_or_blue, 0.17, (0, 60), 36),  # tree
+         not_street_light, 0.15, (80, 108), 42, relief, 0),
+        (big, [(432, 492), (705, 492), (705, 708), (432, 708)], cyan_or_blue, 0.17, (0, 60), 36, relief, 55),  # tree
     ]
     total = N - ring_n
     counts = [int(round(p[3] * total)) for p in parts]
@@ -157,16 +217,17 @@ def yanji_scene(frames, rng):
     pos, col = [], []
     # Layout drawn for a 220 x 140 frame centered at y=110; scaled to the frame in use.
     s = FRAME_H / 140.0
-    for (img, poly, filt, _, center, height), count in zip(parts, counts):
+    for (img, poly, filt, _, center, height, shape, z), count in zip(parts, counts):
         center = (center[0] * s, FRAME_CENTER[1] + (center[1] - 110) * s)
-        p, c = component(img, poly, filt, count, rng, center, height * s)
+        p, c = component(img, poly, filt, count, rng, center, height * s, shape=shape, z=z * s)
         pos.append(p)
         col.append(c)
     a = np.linspace(0, 2 * math.pi, ring_n, endpoint=False)
     ring = np.zeros((ring_n, 3))
+    # A ring through the four panels, tipped toward the audience so it reads as an ellipse from the front.
     ring[:, 0] = 112 * s * np.cos(a)
-    ring[:, 1] = FRAME_CENTER[1] + 66 * s * np.sin(a)
-    ring[:, 2] = -6 * s * np.sin(a)
+    ring[:, 1] = FRAME_CENTER[1] - 66 * s * np.sin(a)
+    ring[:, 2] = 55 * s * np.sin(a)
     pos.append(ring)
     col.append(np.full(ring_n, 0xE8E8F0))
     return np.concatenate(pos), np.concatenate(col)
@@ -181,6 +242,7 @@ def banner_scene(rng):
     width = 280.0
     pts = dg.sample_points(w, text_n, rng, min_weight=0.3, min_spacing=MIN_SPACING * (box[2] - box[0]) / width)
     pos = dg.place(pts, box, (-10, FRAME_CENTER[1] + 4), width=width)
+    pos[:, 2] = dg.two_sided(np.full(text_n, TEXT_DEPTH), rng)
     col = np.full(text_n, 0xFF2A2A)
     # Reveal order: by character, in reading order.
     order = np.zeros(text_n)
@@ -362,7 +424,8 @@ def main():
     tl.hold(3.0)
 
     size = tl.write(args.out, "Yanbian 7,598 Drones (2024 world record)",
-                    "DAMODA, Yanji, 3 Sept 2024 (recreated from Guinness World Records' video and photo)")
+                    "DAMODA, Yanji, 3 Sept 2024 (recreated from Guinness World Records' video and photo)",
+                    view_distance=VIEW_DISTANCE)
     log(f"wrote {args.out}: {N} drones, {len(tl.times)} keys, {tl.now:.0f}s, {size / 1e6:.1f} MB json, "
         f"{args.out.stat().st_size / 1e6:.1f} MB file")
 

@@ -2,6 +2,7 @@ package com.droneshow.test;
 
 import com.droneshow.DroneShowMod;
 import com.droneshow.client.show.ClientShows;
+import com.droneshow.show.DroneShow;
 import com.droneshow.show.ShowPlayer;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -22,6 +23,8 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContex
 public class DroneShowClientGameTest implements FabricClientGameTest {
 	/** Rainbow streams, sparkles, fan, Great Wall, tiger, dancer, dragon, red dragon, Yanji, banner. */
 	private static final int[] YANBIAN_MOMENTS = {19, 37, 75, 115, 165, 212, 252, 290, 330, 375};
+	/** Moments also photographed from 45 degrees and from the side: wall, tiger, dancer, both dragons, Yanji. */
+	private static final int[] YANBIAN_3D_MOMENTS = {115, 165, 212, 252, 290, 330};
 	/** Show id, distance (-1 = automatic), camera pitch (negative looks up), and the moments (seconds) to photograph. */
 	private static final Object[][] SHOTS = {
 		{"ugcs_20_drones", -1, -25, new int[]{46, 58, 84}},
@@ -29,8 +32,8 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 		{"christmas", -1, -25, new int[]{62, 188}},
 		// About 10 chunks away: twice the test client's render distance.
 		{"christmas", 160, -12, new int[]{188}},
-		// 7,598 drones, a few hundred blocks away.
-		{"yanbian_2024", -1, -20, YANBIAN_MOMENTS},
+		// 7,598 drones, at the show's own viewing distance (260 blocks).
+		{"yanbian_2024", -1, -27, YANBIAN_MOMENTS},
 	};
 
 	@Override
@@ -94,11 +97,57 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 					});
 					DroneShowMod.LOGGER.info("[test] {} @{}s: {}", show, t, where);
 					context.takeScreenshot(show + (distance > 0 ? "-far" + distance : "") + "-" + t + "s");
+					if (show.equals("yanbian_2024") && contains(YANBIAN_3D_MOMENTS, t)) {
+						orbitShots(context, server, show + "-" + t + "s", (int) entry[2]);
+					}
 				}
 				server.runCommand("droneshow stop");
 				context.waitTicks(5);
 			}
 		}
+	}
+
+	private static boolean contains(int[] values, int value) {
+		for (int v : values) {
+			if (v == value) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Photographs the formation from 45 degrees and from the side, at the same distance as the audience, to check
+	 * that it's a 3D shape and not a flat picture. Then puts the player back.
+	 */
+	private static void orbitShots(ClientGameTestContext context, TestServerContext server, String name, int pitch) {
+		double[] view = context.computeOnClient(mc -> {
+			var c = ClientShows.active().iterator().next();
+			double[] sum = new double[3], p = new double[3];
+			int lit = 0;
+			for (int d = 0; d < c.show().droneCount(); d++) {
+				if (DroneShow.isLit(c.show().color(d, c.seconds(0)))) {
+					c.transform().worldPosition(c.show(), d, c.seconds(0), p);
+					sum[0] += p[0];
+					sum[1] += p[1];
+					sum[2] += p[2];
+					lit++;
+				}
+			}
+			return new double[]{sum[0] / lit, sum[1] / lit, sum[2] / lit, mc.player.getX(), mc.player.getY(), mc.player.getZ()};
+		});
+		double cx = view[0], cy = view[1], cz = view[2];
+		double ox = view[3] - cx, oz = view[5] - cz;
+		for (int angle : new int[]{45, 90}) {
+			double a = Math.toRadians(angle);
+			double x = cx + ox * Math.cos(a) - oz * Math.sin(a);
+			double z = cz + ox * Math.sin(a) + oz * Math.cos(a);
+			server.runCommand(String.format("tp @a %.2f %.2f %.2f facing %.2f %.2f %.2f", x, view[4], z, cx, cy, cz));
+			context.waitTicks(10);
+			context.takeScreenshot(name + "-" + angle + "deg");
+		}
+		server.runCommand(String.format("tp @a %.2f %.2f %.2f 180 %d", view[3], view[4], view[5], pitch));
+		context.waitTicks(2);
 	}
 
 	private static void waitForShowData(ClientGameTestContext context) {
