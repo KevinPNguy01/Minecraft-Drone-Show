@@ -87,6 +87,31 @@ def fit_frame(pts_px, box, center=FRAME_CENTER):
     return dg.place(pts_px, box, center, width=(box[2] - box[0]) * frame_scale(box))
 
 
+# The record image in Guinness World Records' 5280x3956 photo (image-of-a-tiger-standing-on-a-hill-formed-by-drones.jpg):
+# tiger and cliff, above the hall's roof.
+TIGER_PHOTO_BOX = (1680, 360, 3720, 2522)
+TIGER_HEIGHT = 225.0
+
+
+def tiger_from_photo(path, rng):
+    """The record tiger from the full-resolution photo: every drone light that can be told apart stays exactly where
+    it was photographed; the rest of the 7,598 fill the bright clumps where lights overlap (head, paws)."""
+    x0, y0, x1, y1 = TIGER_PHOTO_BOX
+    rgb = np.asarray(Image.open(path).convert("RGB").crop(TIGER_PHOTO_BOX))
+    mask = np.ones(rgb.shape[:2], dtype=bool)
+    dots = dg.detect_dots(rgb, mask)
+    if len(dots) > N:
+        dots = dots[rng.choice(len(dots), N, replace=False)]
+    w = dg.image_weights(rgb, mask, threshold=0.2)
+    box = (0, 0, x1 - x0, y1 - y0)
+    k = TIGER_HEIGHT / (y1 - y0)
+    extra = dg.sample_points(w, N - len(dots), rng, min_spacing=MIN_SPACING / k, fixed=dots)
+    pts = np.concatenate([dots, extra])
+    col = dg.point_colors(rgb, w, pts, radius=7, saturation=1.6)
+    center = (0.0, FRAME_CENTER[1] - FRAME_H / 2 + TIGER_HEIGHT / 2)
+    return dg.place(pts, box, center, height=TIGER_HEIGHT), col, len(dots)
+
+
 def traced_scene(frames, name, rng):
     rgb = stitch(frames, name)
     keep, drop = SCENES[name]
@@ -229,6 +254,8 @@ def main():
     ap.add_argument("frames", type=Path)
     ap.add_argument("out", type=Path)
     ap.add_argument("--preview", type=Path)
+    ap.add_argument("--tiger-photo", type=Path,
+                    help="full-resolution Guinness tiger photo (default: <frames>/../photo/tiger-photo.jpg if present)")
     ap.add_argument("--seed", type=int, default=72)
     args = ap.parse_args()
     rng = np.random.default_rng(args.seed)
@@ -238,7 +265,13 @@ def main():
         print(f"[{time.time() - t0:6.1f}s] {msg}", flush=True)
 
     formations = {}
+    photo = args.tiger_photo or args.frames.parent / "photo" / "tiger-photo.jpg"
     for name in ["fan", "wall", "tiger", "dancer", "dragon", "dragon2"]:
+        if name == "tiger" and photo.exists():
+            pos, col, detected = tiger_from_photo(photo, rng)
+            formations[name] = (pos, col)
+            log(f"tiger from the photo: {detected} drones detected, {N - detected} filled in")
+            continue
         formations[name] = traced_scene(args.frames, name, rng)
         log(f"traced {name}")
     formations["yanji"] = yanji_scene(args.frames, rng)
@@ -329,7 +362,7 @@ def main():
     tl.hold(3.0)
 
     size = tl.write(args.out, "Yanbian 7,598 Drones (2024 world record)",
-                    "Recreated from the Guinness World Records video of DAMODA's 3 Sept 2024 show in Yanji, China")
+                    "DAMODA, Yanji, 3 Sept 2024 (recreated from Guinness World Records' video and photo)")
     log(f"wrote {args.out}: {N} drones, {len(tl.times)} keys, {tl.now:.0f}s, {size / 1e6:.1f} MB json, "
         f"{args.out.stat().st_size / 1e6:.1f} MB file")
 

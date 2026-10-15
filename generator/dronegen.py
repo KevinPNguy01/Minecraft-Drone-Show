@@ -20,7 +20,7 @@ import math
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 EASE_LINEAR = 0
 EASE_SMOOTH = 1
@@ -88,20 +88,22 @@ def text_weights(lines, font_path, size, line_gap=1.25, align="left"):
     return np.asarray(im).astype(np.float64) / 255.0, boxes
 
 
-def sample_points(weights, n, rng, iterations=60, min_weight=0.12, min_spacing=0.0):
+def sample_points(weights, n, rng, iterations=60, min_weight=0.12, min_spacing=0.0, fixed=None):
     """Spreads n points over an image so their density follows `weights`, evenly spaced (blue noise).
 
     min_spacing (pixels): when the bright area is too small to hold n points that far apart (thin lines), it is
     widened around the lines until they fit, the way a real show thickens strokes rather than stack drones.
-    Returns n x 2 float array of (x, y) pixel coordinates.
+    fixed: points already placed (e.g. drones detected in a photo). New points keep clear of them.
+    Returns n x 2 float array of (x, y) pixel coordinates (the new points only).
     """
     h, w = weights.shape
+    fixed = np.zeros((0, 2)) if fixed is None else np.asarray(fixed, dtype=np.float64)
     valid = weights > min_weight
     if valid.sum() == 0:
         raise ValueError("nothing bright enough to place drones on")
-    spacing = max(math.sqrt(valid.sum() / n), min_spacing, 0.5)
+    spacing = max(math.sqrt(valid.sum() / (n + len(fixed))), min_spacing, 0.5)
     grow = 0
-    while valid.sum() < n * spacing * spacing * 1.15 and grow < 12:
+    while valid.sum() < (n + len(fixed)) * spacing * spacing * 1.15 and grow < 12:
         grow += 1
         valid = box_blur((weights > min_weight).astype(np.float64), grow) > 1e-9
     soft = box_blur(weights, grow) if grow else weights
@@ -113,7 +115,7 @@ def sample_points(weights, n, rng, iterations=60, min_weight=0.12, min_spacing=0
 
     radius = spacing * 1.05
     for it in range(iterations):
-        disp = repulsion(pts, radius) * 0.3
+        disp = repulsion(np.concatenate([pts, fixed]), radius)[:n] * 0.3
         xi = np.clip(pts[:, 0].astype(int), 0, w - 1)
         yi = np.clip(pts[:, 1].astype(int), 0, h - 1)
         g = np.stack([gx[yi, xi], gy[yi, xi]], axis=1)
@@ -133,6 +135,24 @@ def sample_points(weights, n, rng, iterations=60, min_weight=0.12, min_spacing=0
             j = rng.choice(prob.size, size=int(stuck.sum()), p=prob)
             pts[stuck] = np.stack([j % w, j // w], axis=1) + rng.random((int(stuck.sum()), 2))
     return pts
+
+
+def detect_dots(rgb, mask, blur=2.0, radius=5, threshold=0.3):
+    """Finds individual drone lights in a sharp photo: local brightness peaks at least `radius` pixels apart.
+
+    Returns m x 2 float array of (x, y) pixel coordinates.
+    """
+    v = np.asarray(Image.fromarray(rgb).filter(ImageFilter.GaussianBlur(blur))).astype(np.float64).max(axis=2) / 255.0
+    # Tiny noise breaks ties on saturated (flat white) dots, so each dot has one peak.
+    v += np.random.default_rng(0).random(v.shape) * 1e-4
+    pad = np.pad(v, radius, constant_values=0.0)
+    peak = np.zeros_like(v)
+    for dy in range(-radius, radius + 1):
+        for dx in range(-radius, radius + 1):
+            if dx * dx + dy * dy <= radius * radius:
+                peak = np.maximum(peak, pad[radius + dy:radius + dy + v.shape[0], radius + dx:radius + dx + v.shape[1]])
+    ys, xs = np.nonzero((v >= peak) & (v > threshold) & mask)
+    return np.stack([xs, ys], axis=1).astype(np.float64) + 0.5
 
 
 def neighbor_pairs(pts, radius):

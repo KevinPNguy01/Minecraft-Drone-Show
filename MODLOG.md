@@ -66,7 +66,8 @@ Results: 20 drones 104 s (0.19 MB), 49 drones 250 s (1.4 MB), Christmas 49 drone
 7. Halos sized for sparse shows (up to 12 blocks) turn a dense image into a white sheet with additive blending; cap them by drone spacing.
 8. The camera far plane is max(4 x render distance, cloud range x 16) = 2048 blocks with default clouds, so a 330-block-away show is fine at any render distance unless the player lowers cloud range below ~25 chunks.
 
+- Tiger from the GWR photo (5280x3956, `shows/source/yanbian/photo/tiger-photo.jpg`, crop 1680,360-3720,2522): `detect_dots` (Gaussian blur 2, peaks 5 px apart, brightness > 0.3) finds 4,810 individual drone lights at their photographed positions; `sample_points(fixed=...)` places the other 2,788 in the overlapping clumps. Colors come from a 7 px halo average because the dot centers are overexposed white. Tiger is 225 blocks tall.
+
 ## Next ideas
-- Use the full-resolution GWR tiger photo (5280x3956) for the record formation.
 - Import Skybrush `.skyc` directly and Skybrush/Blender CSV exports.
 - Music sync (play a sound file with the show).
