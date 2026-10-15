@@ -23,11 +23,12 @@ import java.util.zip.GZIPInputStream;
  * interpolated linearly, colors snap to the nearest sample.</li>
  * <li>{@code dshow/2} has explicit key {@code times} and an {@code ease} per segment between keys (0 linear,
  * 1 smoothstep), so a formation held for 30 s costs two keys (generator/). Positions and colors are both
- * interpolated with the segment's easing.</li>
+ * interpolated with the segment's easing. Optional {@code view_distance}: how far from the show's center the
+ * audience should stand, in blocks.</li>
  * </ul>
  */
 public record DroneShow(String id, String name, String credit, float[] times, byte[] ease, boolean blendColors,
-						List<float[]> positions, List<int[]> colors, float spacing) {
+						List<float[]> positions, List<int[]> colors, float spacing, float viewDistance) {
 	public static final byte EASE_LINEAR = 0;
 	public static final byte EASE_SMOOTH = 1;
 	/** LED colors whose brightest channel is at or below this count as off. */
@@ -131,6 +132,7 @@ public record DroneShow(String id, String name, String credit, float[] times, by
 			int samples = -1;
 			float[] times = null;
 			int[] ease = null;
+			float viewDistance = 0;
 			List<float[]> positions = new ArrayList<>();
 			List<int[]> colors = new ArrayList<>();
 
@@ -144,6 +146,7 @@ public record DroneShow(String id, String name, String credit, float[] times, by
 					case "samples" -> samples = json.nextInt();
 					case "times" -> times = readFloats(json);
 					case "ease" -> ease = readInts(json);
+					case "view_distance" -> viewDistance = (float) json.nextDouble();
 					case "drones" -> {
 						json.beginArray();
 						while (json.hasNext()) {
@@ -197,7 +200,8 @@ public record DroneShow(String id, String name, String credit, float[] times, by
 					throw new IOException("drone " + d + " has the wrong number of keys");
 				}
 			}
-			return new DroneShow(id, name, credit, times, easing, v2, positions, colors, typicalSpacing(times.length, positions, colors));
+			return new DroneShow(id, name, credit, times, easing, v2, positions, colors, typicalSpacing(times.length, positions, colors),
+				viewDistance);
 		}
 	}
 

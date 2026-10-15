@@ -97,7 +97,10 @@ public final class DroneShowCommand {
 		DroneShow show = loaded.show();
 
 		float[] b = show.bounds();
-		if (distance < 0) {
+		if (distance < 0 && show.viewDistance() > 0) {
+			// The show's own recommendation.
+			distance = show.viewDistance() * scale;
+		} else if (distance < 0) {
 			// Far enough back that the whole show fits on screen from the ground.
 			double height = (b[4] - b[1]) * scale;
 			double depth = (b[5] - b[2]) * scale;
