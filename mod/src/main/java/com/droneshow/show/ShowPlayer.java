@@ -94,7 +94,11 @@ public final class ShowPlayer {
 		private final double scale;
 		/** Players currently being shown this show. */
 		private final Set<UUID> audience = new HashSet<>();
-		private int ticks = -START_DELAY_TICKS;
+		/** Show time, in seconds; negative while the show waits to start. */
+		private double seconds = -START_DELAY_TICKS / (double) TICKS_PER_SECOND;
+		/** Server ticks since the show was played, for scheduling resends. */
+		private int ticks;
+		private long lastTick = System.nanoTime();
 		private boolean paused;
 
 		ActiveShow(int id, LoadedShow loaded, ServerLevel level, Vec3 origin, Vec3 facing, double scale) {
@@ -111,7 +115,7 @@ public final class ShowPlayer {
 		}
 
 		public float seconds() {
-			return this.ticks / (float) TICKS_PER_SECOND;
+			return (float) this.seconds;
 		}
 
 		public boolean paused() {
@@ -125,22 +129,29 @@ public final class ShowPlayer {
 
 		/** Jumps to {@code seconds} into the show. */
 		public void seek(double seconds) {
-			this.ticks = (int) Math.round(Math.clamp(seconds, 0, this.show().durationSeconds()) * TICKS_PER_SECOND);
+			this.seconds = Math.clamp(seconds, 0, this.show().durationSeconds());
 			this.broadcastState();
 		}
 
 		/** Advances one tick; returns false when the show is over. */
 		boolean tick() {
+			// Show time follows the clock, at most one tick's worth per tick. After a slow tick (loading a big show
+			// takes the server a second or more) the server runs the missed ticks back to back to catch up, but
+			// players' games never fell behind, so the show mustn't race ahead of what they see and hear. A paused
+			// game (no ticks) pauses the show too.
+			long now = System.nanoTime();
 			if (!this.paused) {
-				this.ticks++;
+				this.seconds += Math.min((now - this.lastTick) / 1e9, 1.0 / TICKS_PER_SECOND);
 			}
+			this.lastTick = now;
+			this.ticks++;
 			if (this.ticks % 10 == 0) {
 				this.updateAudience(false);
 			}
 			if (this.ticks % RESYNC_TICKS == 0) {
 				this.broadcastState();
 			}
-			return this.ticks <= this.show().durationSeconds() * TICKS_PER_SECOND + END_HOLD_TICKS;
+			return this.seconds <= this.show().durationSeconds() + END_HOLD_TICKS / (double) TICKS_PER_SECOND;
 		}
 
 		/** Starts the show for players who arrived in this dimension and ends it for those who left. */

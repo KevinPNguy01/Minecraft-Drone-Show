@@ -79,6 +79,7 @@ public final class ClientShows {
 		private double seconds;
 		private @Nullable ShowTransform transform;
 		private @Nullable ShowMusic music;
+		private static final double SEEK_SECONDS = 2.0;
 
 		ClientShow(ShowPayloads.ShowState state) {
 			this.update(state);
@@ -90,13 +91,14 @@ public final class ClientShows {
 				Minecraft mc = Minecraft.getInstance();
 				mc.getMusicManager().stopPlaying();  // the disc takes over from the game's own music
 				this.music = new ShowMusic(sound);
-				mc.getSoundManager().play(this.music);
+				DroneShowMod.LOGGER.info("Playing {} with show {}: {}", sound, state.id(), mc.getSoundManager().play(this.music));
 			}
 		}
 
 		void update(ShowPayloads.ShowState state) {
-			// Pausing or jumping in the show leaves the music out of step with it, so it fades out.
-			if (state.paused() || Math.abs(state.seconds() - this.seconds) > 1.0) {
+			// Pausing or jumping in the show (seek) leaves the music out of step with it, so it fades out. Small
+			// corrections from the server's regular time updates don't count.
+			if (state.paused() || Math.abs(state.seconds() - this.seconds) > SEEK_SECONDS) {
 				this.stopMusic();
 			}
 			this.state = state;
@@ -105,6 +107,7 @@ public final class ClientShows {
 
 		void stopMusic() {
 			if (this.music != null) {
+				DroneShowMod.LOGGER.info("Fading out the music of show {} at {} s", this.state.id(), this.seconds);
 				this.music.fadeOut();
 				this.music = null;
 			}
