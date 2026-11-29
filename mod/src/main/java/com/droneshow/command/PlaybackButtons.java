@@ -20,10 +20,10 @@ public final class PlaybackButtons {
 
 	private static final Button[] BUTTONS = {
 		new Button("⏮ Restart", "restart", "restart"),
-		new Button("« 10s", "back", "skip -10"),
+		new Button("« 5s", "back", "skip -5"),
 		new Button("❚❚ Pause", "pause", "pause"),
 		new Button("▶ Play", "resume", "resume"),
-		new Button("10s »", "forward", "skip 10"),
+		new Button("5s »", "forward", "skip 5"),
 		new Button("■ Stop", "stop", "stop"),
 	};
 

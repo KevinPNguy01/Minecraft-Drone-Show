@@ -186,7 +186,7 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 		if (!paused || !resumed || prompt || !before.equals("playing") || !during.equals("paused") || !after.equals("playing")) {
 			throw new AssertionError("playback buttons didn't pause and resume the show and its music");
 		}
-		if (showAfter - showBefore < 9 || !skipped.equals("playing") || Math.abs(songAt - (showAfter + 1.5)) > 0.5) {
+		if (showAfter - showBefore < 4.5 || !skipped.equals("playing") || Math.abs(songAt - (showAfter + 1.5)) > 0.5) {
 			throw new AssertionError("skipping didn't carry the music along");
 		}
 	}
