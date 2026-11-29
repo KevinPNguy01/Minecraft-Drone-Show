@@ -22,9 +22,15 @@ public final class ShowTransform {
 		this.rightZ = fx;
 		this.towardX = -fx;
 		this.towardZ = -fz;
-		float[] b = show.bounds();
-		this.centerX = (b[0] + b[3]) / 2.0;
-		this.centerZ = (b[2] + b[5]) / 2.0;
+		float[] c = show.center();
+		if (c != null) {
+			this.centerX = c[0];
+			this.centerZ = c[1];
+		} else {
+			float[] b = show.bounds();
+			this.centerX = (b[0] + b[3]) / 2.0;
+			this.centerZ = (b[2] + b[5]) / 2.0;
+		}
 	}
 
 	/** Writes drone {@code drone}'s world position at {@code seconds} into {@code out}. Not thread-safe. */

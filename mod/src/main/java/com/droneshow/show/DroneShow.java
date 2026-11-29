@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.zip.GZIPInputStream;
+import org.jspecify.annotations.Nullable;
 
 /**
  * A baked drone show: every drone's position and LED color at a list of key times shared by all drones.
@@ -25,11 +26,14 @@ import java.util.zip.GZIPInputStream;
  * 1 smoothstep), so a formation held for 30 s costs two keys (generator/). Positions and colors are both
  * interpolated with the segment's easing. Optional {@code view_distance}: how far from the show's center the
  * audience should stand, in blocks. Optional {@code music}: a music disc every viewer hears from the moment the show
- * is played, by its name ({@code otherside}) or its sound event ({@code minecraft:music_disc.otherside}).</li>
+ * is played, by its name ({@code otherside}) or its sound event ({@code minecraft:music_disc.otherside}).
+ * Optional {@code center}: the [x, z] point (show coordinates) to put straight ahead of the audience; without it,
+ * the middle of everywhere the drones go.</li>
  * </ul>
  */
 public record DroneShow(String id, String name, String credit, float[] times, byte[] ease, boolean blendColors,
-						List<float[]> positions, List<int[]> colors, float spacing, float viewDistance, String music) {
+						List<float[]> positions, List<int[]> colors, float spacing, float viewDistance, String music,
+						float @Nullable [] center) {
 	public static final byte EASE_LINEAR = 0;
 	public static final byte EASE_SMOOTH = 1;
 	/** LED colors whose brightest channel is at or below this count as off. */
@@ -147,6 +151,7 @@ public record DroneShow(String id, String name, String credit, float[] times, by
 			int[] ease = null;
 			float viewDistance = 0;
 			String music = "";
+			float[] center = null;
 			List<float[]> positions = new ArrayList<>();
 			List<int[]> colors = new ArrayList<>();
 
@@ -162,6 +167,7 @@ public record DroneShow(String id, String name, String credit, float[] times, by
 					case "ease" -> ease = readInts(json);
 					case "view_distance" -> viewDistance = (float) json.nextDouble();
 					case "music" -> music = json.nextString();
+					case "center" -> center = readFloats(json);
 					case "drones" -> {
 						json.beginArray();
 						while (json.hasNext()) {
@@ -216,7 +222,7 @@ public record DroneShow(String id, String name, String credit, float[] times, by
 				}
 			}
 			return new DroneShow(id, name, credit, times, easing, v2, positions, colors, typicalSpacing(times.length, positions, colors),
-				viewDistance, music);
+				viewDistance, music, center != null && center.length == 2 ? center : null);
 		}
 	}
 

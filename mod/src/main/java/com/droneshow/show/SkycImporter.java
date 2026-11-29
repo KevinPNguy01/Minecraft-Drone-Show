@@ -144,7 +144,7 @@ final class SkycImporter {
 			colors.add(color);
 		}
 		return new DroneShow(id, name, "", keyTimes, new byte[keys - 1], true, positions, colors,
-			DroneShow.typicalSpacing(keys, positions, colors), 0, "");
+			DroneShow.typicalSpacing(keys, positions, colors), 0, "", null);
 	}
 
 	/** Whether a straight segment from window sample {@code a} to {@code b} reproduces every sample between them. */

@@ -10,9 +10,13 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.server.level.ServerBossEvent;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.BossEvent;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -76,6 +80,7 @@ public final class ShowPlayer {
 		SENT_DATA.remove(player.getUUID());
 		for (ActiveShow show : ACTIVE) {
 			show.audience.remove(player.getUUID());
+			show.bar.removePlayer(player);
 		}
 	}
 
@@ -100,6 +105,10 @@ public final class ShowPlayer {
 		private int ticks;
 		private long lastTick = System.nanoTime();
 		private boolean paused;
+		/** The playback bar at the top of the audience's screens: name, time, duration and progress. */
+		private final ServerBossEvent bar = new ServerBossEvent(UUID.randomUUID(), Component.empty(),
+			BossEvent.BossBarColor.BLUE, BossEvent.BossBarOverlay.PROGRESS);
+		private String barText = "";
 
 		ActiveShow(int id, LoadedShow loaded, ServerLevel level, Vec3 origin, Vec3 facing, double scale) {
 			this.id = id;
@@ -108,6 +117,7 @@ public final class ShowPlayer {
 			this.origin = origin;
 			this.facing = new Vec3(facing.x, 0, facing.z).normalize();
 			this.scale = scale;
+			this.updateBar();
 		}
 
 		public DroneShow show() {
@@ -125,12 +135,14 @@ public final class ShowPlayer {
 		public void setPaused(boolean paused) {
 			this.paused = paused;
 			this.broadcastState();
+			this.updateBar();
 		}
 
 		/** Jumps to {@code seconds} into the show. */
 		public void seek(double seconds) {
 			this.seconds = Math.clamp(seconds, 0, this.show().durationSeconds());
 			this.broadcastState();
+			this.updateBar();
 		}
 
 		/** Advances one tick; returns false when the show is over. */
@@ -151,6 +163,7 @@ public final class ShowPlayer {
 			if (this.ticks % RESYNC_TICKS == 0) {
 				this.broadcastState();
 			}
+			this.updateBar();
 			return this.seconds <= this.show().durationSeconds() + END_HOLD_TICKS / (double) TICKS_PER_SECOND;
 		}
 
@@ -166,6 +179,7 @@ public final class ShowPlayer {
 					}
 					send(player, this.state());
 					this.audience.add(player.getUUID());
+					this.bar.addPlayer(player);
 				}
 			}
 			for (Iterator<UUID> it = this.audience.iterator(); it.hasNext(); ) {
@@ -174,10 +188,36 @@ public final class ShowPlayer {
 					ServerPlayer player = this.level.getServer().getPlayerList().getPlayer(uuid);
 					if (player != null) {
 						send(player, new ShowPayloads.ShowStop(this.id));
+						this.bar.removePlayer(player);
 					}
 					it.remove();
 				}
 			}
+		}
+
+		/** Shows the show's name, time / duration and progress; the bar turns yellow while paused. */
+		private void updateBar() {
+			float duration = this.show().durationSeconds();
+			String time;
+			if (this.seconds < 0) {
+				time = "starting…";
+			} else if (this.seconds >= duration) {
+				time = clock(duration) + " / " + clock(duration) + "  ended";
+			} else {
+				time = clock(this.seconds) + " / " + clock(duration) + (this.paused ? "  ❚❚ paused" : "");
+			}
+			if (!time.equals(this.barText)) {
+				this.barText = time;
+				this.bar.setName(Component.literal(this.show().name()).withStyle(ChatFormatting.AQUA)
+					.append(Component.literal("  " + time).withStyle(ChatFormatting.WHITE)));
+			}
+			this.bar.setColor(this.paused ? BossEvent.BossBarColor.YELLOW : BossEvent.BossBarColor.BLUE);
+			this.bar.setProgress((float) Math.clamp(this.seconds / duration, 0.0, 1.0));
+		}
+
+		private static String clock(double seconds) {
+			int s = (int) Math.floor(seconds);
+			return String.format("%d:%02d", s / 60, s % 60);
 		}
 
 		private ShowPayloads.ShowState state() {
@@ -202,6 +242,7 @@ public final class ShowPlayer {
 				}
 			}
 			this.audience.clear();
+			this.bar.removeAllPlayers();
 		}
 	}
 }

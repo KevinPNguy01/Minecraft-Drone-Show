@@ -13,7 +13,10 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -21,7 +24,8 @@ import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * /droneshow list | play <show> [distance] [scale] | seek <seconds> | stop | pause | resume | reload
+ * /droneshow list | play <show> [distance] [scale] | seek <seconds> | skip <seconds> | restart | stop | pause | resume
+ * | controls | reload
  */
 public final class DroneShowCommand {
 	private DroneShowCommand() {
@@ -57,6 +61,29 @@ public final class DroneShowCommand {
 						ctx.getSource().sendSuccess(() -> Component.literal(shows.isEmpty() ? "No show is playing." : String.format("Jumped to %.0fs.", seconds)), false);
 						return shows.size();
 					})))
+			.then(Commands.literal("skip")
+				.then(Commands.argument("seconds", DoubleArgumentType.doubleArg())
+					.executes(ctx -> {
+						double by = DoubleArgumentType.getDouble(ctx, "seconds");
+						var shows = ShowPlayer.active();
+						shows.forEach(s -> s.seek(Math.max(0, s.seconds()) + by));
+						ctx.getSource().sendSuccess(() -> Component.literal(shows.isEmpty() ? "No show is playing."
+							: String.format("Skipped %s%.0fs.", by >= 0 ? "+" : "", by)), false);
+						return shows.size();
+					})))
+			.then(Commands.literal("restart").executes(ctx -> {
+				var shows = ShowPlayer.active();
+				shows.forEach(s -> {
+					s.seek(0);
+					s.setPaused(false);
+				});
+				ctx.getSource().sendSuccess(() -> Component.literal(shows.isEmpty() ? "No show is playing." : "Restarted."), false);
+				return shows.size();
+			}))
+			.then(Commands.literal("controls").executes(ctx -> {
+				ctx.getSource().sendSuccess(DroneShowCommand::controls, false);
+				return 1;
+			}))
 			.then(Commands.literal("pause").executes(ctx -> setPaused(ctx, true)))
 			.then(Commands.literal("resume").executes(ctx -> setPaused(ctx, false)))
 			.then(Commands.literal("reload").executes(ctx -> {
@@ -125,7 +152,29 @@ public final class DroneShowCommand {
 		if (!show.credit().isEmpty()) {
 			source.sendSuccess(() -> Component.literal("Show by " + show.credit()).withStyle(ChatFormatting.GRAY), false);
 		}
+		source.sendSuccess(DroneShowCommand::controls, false);
 		return show.droneCount();
+	}
+
+	/** A line of clickable playback buttons (or /droneshow controls to get it again). */
+	private static Component controls() {
+		MutableComponent line = Component.literal("Controls: ").withStyle(ChatFormatting.GRAY);
+		String[][] buttons = {
+			{"⏮ Restart", "restart", "Play from the beginning"},
+			{"« 10s", "skip -10", "Back 10 seconds"},
+			{"❚❚ Pause", "pause", "Pause"},
+			{"▶ Play", "resume", "Carry on"},
+			{"10s »", "skip 10", "Forward 10 seconds"},
+			{"■ Stop", "stop", "Stop the show"},
+		};
+		for (String[] b : buttons) {
+			line.append(Component.literal("[" + b[0] + "]").withStyle(style -> style
+				.withColor(ChatFormatting.AQUA)
+				.withClickEvent(new ClickEvent.RunCommand("/droneshow " + b[1]))
+				.withHoverEvent(new HoverEvent.ShowText(Component.literal(b[2] + " (/droneshow " + b[1] + ")")))));
+			line.append(" ");
+		}
+		return line;
 	}
 
 	private static int setPaused(CommandContext<CommandSourceStack> ctx, boolean paused) {

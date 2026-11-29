@@ -83,10 +83,17 @@ public final class ClientShows {
 
 		ClientShow(ShowPayloads.ShowState state) {
 			this.update(state);
-			// The music starts with the show. Someone arriving mid-show watches without it: a sound can't start
-			// partway through.
+			this.startMusic();
+		}
+
+		/**
+		 * The music starts with the show (and again if it's restarted). Someone arriving mid-show watches without it:
+		 * a sound can't start partway through.
+		 */
+		private void startMusic() {
+			ShowPayloads.ShowState state = this.state;
 			Identifier sound = Identifier.tryParse(state.music());
-			if (!state.music().isEmpty() && sound != null && !state.paused()
+			if (this.music == null && !state.music().isEmpty() && sound != null && !state.paused()
 				&& state.seconds() <= 0.5F) {
 				Minecraft mc = Minecraft.getInstance();
 				mc.getMusicManager().stopPlaying();  // the disc takes over from the game's own music
@@ -98,11 +105,15 @@ public final class ClientShows {
 		void update(ShowPayloads.ShowState state) {
 			// Pausing or jumping in the show (seek) leaves the music out of step with it, so it fades out. Small
 			// corrections from the server's regular time updates don't count.
-			if (state.paused() || Math.abs(state.seconds() - this.seconds) > SEEK_SECONDS) {
+			boolean jumped = Math.abs(state.seconds() - this.seconds) > SEEK_SECONDS;
+			if (state.paused() || jumped) {
 				this.stopMusic();
 			}
 			this.state = state;
 			this.seconds = state.seconds();
+			if (jumped) {
+				this.startMusic();  // jumped back to the start
+			}
 		}
 
 		void stopMusic() {
