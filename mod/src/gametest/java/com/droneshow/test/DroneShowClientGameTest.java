@@ -25,8 +25,17 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 	private static final int[] YANBIAN_MOMENTS = {19, 37, 75, 115, 165, 212, 252, 290, 330, 375};
 	/** Moments also photographed from 45 degrees and from the side: wall, tiger, dancer, both dragons, Yanji. */
 	private static final int[] YANBIAN_3D_MOMENTS = {115, 165, 212, 252, 290, 330};
+	/** 3D model test: the layer after takeoff, the dragon turning (front, a quarter turn, half, three quarters), the fox running. */
+	private static final int[] MODEL_TEST_MOMENTS = {16, 30, 36, 40, 45, 52, 68, 70};
+	private static final int[] MODEL_TEST_3D_MOMENTS = {30, 68};
+	/** Shows to screenshot, from the DRONESHOW_TEST_ONLY environment variable (comma-separated); empty means all. */
+	private static final java.util.Set<String> ONLY = java.util.Arrays.stream(
+		java.util.Objects.requireNonNullElse(System.getenv("DRONESHOW_TEST_ONLY"), "").split(","))
+		.filter(s -> !s.isBlank()).collect(java.util.stream.Collectors.toSet());
 	/** Show id, distance (-1 = automatic), camera pitch (negative looks up), and the moments (seconds) to photograph. */
 	private static final Object[][] SHOTS = {
+		{"model_test", -1, -25, MODEL_TEST_MOMENTS},
+		{"skybrush_demo", -1, -25, new int[]{25, 60, 100, 140}},
 		{"ugcs_20_drones", -1, -25, new int[]{46, 58, 84}},
 		{"ugcs_50_drones", -1, -25, new int[]{78, 109, 141}},
 		{"christmas", -1, -25, new int[]{62, 188}},
@@ -68,7 +77,10 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 			for (Object[] entry : SHOTS) {
 				String show = (String) entry[0];
 				int distance = (int) entry[1];
-				if (!Files.exists(DroneShowMod.LIBRARY.folder().resolve(show + ".dshow"))) {
+				if (!ONLY.isEmpty() && !ONLY.contains(show)) {
+					continue;
+				}
+				if (!DroneShowMod.LIBRARY.list().contains(show)) {
 					DroneShowMod.LOGGER.warn("[test] {} not in shows/converted, skipping", show);
 					continue;
 				}
@@ -97,7 +109,8 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 					});
 					DroneShowMod.LOGGER.info("[test] {} @{}s: {}", show, t, where);
 					context.takeScreenshot(show + (distance > 0 ? "-far" + distance : "") + "-" + t + "s");
-					if (show.equals("yanbian_2024") && contains(YANBIAN_3D_MOMENTS, t)) {
+					if (show.equals("yanbian_2024") && contains(YANBIAN_3D_MOMENTS, t)
+						|| show.equals("model_test") && contains(MODEL_TEST_3D_MOMENTS, t)) {
 						orbitShots(context, server, show + "-" + t + "s", (int) entry[2]);
 					}
 				}
@@ -166,7 +179,7 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 		server.runCommand(String.format("execute as @p at @p run tp @s ~ ~ ~ facing %.2f %.2f %.2f", p[0], p[1], p[2]));
 	}
 
-	/** Copies ../shows/converted/*.dshow (repository) into this test client's droneshows folder. */
+	/** Copies ../shows/converted/*.dshow and *.skyc (repository) into this test client's droneshows folder. */
 	private static void copyShows() {
 		Path dir = Path.of("").toAbsolutePath();
 		while (dir != null && !Files.isDirectory(dir.resolve("shows/converted"))) {
@@ -177,7 +190,7 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 		}
 		try (Stream<Path> files = Files.list(dir.resolve("shows/converted"))) {
 			Files.createDirectories(DroneShowMod.LIBRARY.folder());
-			for (Path f : files.filter(p -> p.toString().endsWith(".dshow")).toList()) {
+			for (Path f : files.filter(p -> p.toString().endsWith(".dshow") || p.toString().endsWith(".skyc")).toList()) {
 				Files.copy(f, DroneShowMod.LIBRARY.folder().resolve(f.getFileName()), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
 			}
 		} catch (IOException e) {

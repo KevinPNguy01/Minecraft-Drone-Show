@@ -9,7 +9,7 @@ A Fabric mod for Minecraft Java **26.3** that imports real drone light shows and
 
 1. Install [Fabric Loader](https://fabricmc.net/use/installer/) for Minecraft 26.3, and put [Fabric API](https://modrinth.com/mod/fabric-api) (`0.162.0+26.3` or newer) in your `mods` folder.
 2. Put `droneshow-0.1.0.jar` (from `mod/build/libs/`) in the same `mods` folder.
-3. Start the game once. It creates a `droneshows` folder next to `mods`. Put `.dshow` files in it.
+3. Start the game once. It creates a `droneshows` folder next to `mods`. Put `.dshow` or Skybrush `.skyc` files in it.
 
 ## Play a show
 
@@ -28,6 +28,9 @@ The show appears in front of you, turned to face you, standing on the ground the
 Your game draws the drones itself from the show data, so shows are visible at any render distance, and everyone in the same dimension sees them in sync. On a server, players need the mod installed to see shows. In single-player the commands work without cheats; on a server they need operator permission.
 
 ## Get shows
+
+[Skybrush Studio for Blender](https://skybrush.io/modules/studio/) (free) exports `.skyc` files, which the mod plays directly: drop them in the `droneshows` folder. Trajectories (Bézier curves) and light programs are read as Skybrush defines them, sampled every 0.1 s. The free Skybrush server plans transitions and exports for up to 64 drones; bigger shows need a Skybrush license or come from other designers.
+
 
 Shows used in testing come from [UgCS / DroneShowSoftware's sample animations](https://github.com/ugcs/ddc/tree/master/Animation_samples) (20, 35 and 50 drones, a Christmas show and more), licensed **CC BY-NC-ND 4.0**: free for personal, non-commercial use with credit, and not to be shared modified. This repository doesn't include them; download the `.blend` files from there.
 
@@ -67,6 +70,18 @@ Positions are in blocks (meters), Y up, with the lowest point of the show at y =
 python generator/yanbian_2024.py shows/source/yanbian/frames shows/converted/yanbian_2024.dshow --preview shows/source/yanbian/preview
 ```
 
+### Shows from 3D models
+
+`generator/mesh_points.py` runs in Blender and spreads drones evenly over a 3D model's surface, the way show designers make formations, so a formation is 3D from every side. Each drone keeps its spot on the surface through the model's animation (a skeleton's run cycle, for example), and takes its color from the model's texture.
+
+```
+blender -b --factory-startup --python generator/mesh_points.py -- Fox.glb work/fox_1500.npz --count 1500 --action Run
+blender -b --factory-startup --python generator/mesh_points.py -- dragon_vrip_res2.ply work/dragon_1500.npz --count 1500
+python generator/model_show.py work shows/converted/model_test.dshow
+```
+
+`generator/model_show.py` is a 110-second test show: takeoff, the [Stanford Dragon](https://graphics.stanford.edu/data/3Dscanrep/) turning a full circle under a traveling light wave, then the animated [Fox](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Fox) from Khronos' glTF samples running, and landing.
+
 ## Build and test
 
 Needs JDK 25.
@@ -76,6 +91,7 @@ cd mod
 gradlew build                 # jar in build/libs
 gradlew runClient             # dev client with the mod
 gradlew runClientGameTest     # opens a real client, plays every show in ../shows/converted at night, saves screenshots
+                              # (set DRONESHOW_TEST_ONLY=model_test,... to photograph only some shows)
 ```
 
 Test screenshots land in `mod/build/run/clientGameTest/screenshots`.
