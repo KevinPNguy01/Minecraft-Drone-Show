@@ -83,7 +83,6 @@ public final class ClientShows {
 
 		ClientShow(ShowPayloads.ShowState state) {
 			this.update(state);
-			this.startMusic();
 		}
 
 		/**
@@ -103,17 +102,28 @@ public final class ClientShows {
 		}
 
 		void update(ShowPayloads.ShowState state) {
-			// Pausing or jumping in the show (seek) leaves the music out of step with it, so it fades out. Small
-			// corrections from the server's regular time updates don't count.
+			// Jumping in the show (seek) leaves the music out of step with it, so it fades out; jumping back to the
+			// start plays it again. Small corrections from the server's regular time updates don't count. Pausing
+			// pauses the music, and it carries on from there.
 			boolean jumped = Math.abs(state.seconds() - this.seconds) > SEEK_SECONDS;
-			if (state.paused() || jumped) {
+			if (jumped) {
 				this.stopMusic();
 			}
 			this.state = state;
 			this.seconds = state.seconds();
-			if (jumped) {
-				this.startMusic();  // jumped back to the start
+			if (this.music != null) {
+				this.music.setPaused(state.paused());
+			} else {
+				this.startMusic();
 			}
+		}
+
+		/** "none", "playing", "paused" or "stopped": for tests and debugging. */
+		public String musicState() {
+			if (this.music == null) {
+				return "none";
+			}
+			return this.music.isStopped() ? "stopped" : this.music.paused() ? "paused" : "playing";
 		}
 
 		void stopMusic() {

@@ -13,10 +13,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
-import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.HoverEvent;
-import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -156,25 +153,9 @@ public final class DroneShowCommand {
 		return show.droneCount();
 	}
 
-	/** A line of clickable playback buttons (or /droneshow controls to get it again). */
+	/** The clickable playback buttons (or /droneshow controls to get them again). */
 	private static Component controls() {
-		MutableComponent line = Component.literal("Controls: ").withStyle(ChatFormatting.GRAY);
-		String[][] buttons = {
-			{"⏮ Restart", "restart", "Play from the beginning"},
-			{"« 10s", "skip -10", "Back 10 seconds"},
-			{"❚❚ Pause", "pause", "Pause"},
-			{"▶ Play", "resume", "Carry on"},
-			{"10s »", "skip 10", "Forward 10 seconds"},
-			{"■ Stop", "stop", "Stop the show"},
-		};
-		for (String[] b : buttons) {
-			line.append(Component.literal("[" + b[0] + "]").withStyle(style -> style
-				.withColor(ChatFormatting.AQUA)
-				.withClickEvent(new ClickEvent.RunCommand("/droneshow " + b[1]))
-				.withHoverEvent(new HoverEvent.ShowText(Component.literal(b[2] + " (/droneshow " + b[1] + ")")))));
-			line.append(" ");
-		}
-		return line;
+		return PlaybackButtons.line();
 	}
 
 	private static int setPaused(CommandContext<CommandSourceStack> ctx, boolean paused) {

@@ -1,0 +1,15 @@
+{
+	"required": true,
+	"package": "com.droneshow.mixin",
+	"compatibilityLevel": "JAVA_21",
+	"mixins": [
+		"ServerCommonPacketListenerImplMixin"
+	],
+	"client": [
+		"client.SoundEngineAccessor",
+		"client.SoundManagerAccessor"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

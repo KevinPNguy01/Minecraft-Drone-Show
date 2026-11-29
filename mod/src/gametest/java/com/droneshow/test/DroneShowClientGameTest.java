@@ -91,6 +91,9 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 					throw new AssertionError("show " + show + " did not start");
 				}
 				waitForShowData(context);
+				if (show.equals("yanbian_2024")) {
+					playbackButtons(context, server);
+				}
 				for (int t : (int[]) entry[3]) {
 					server.runCommand("droneshow seek " + t);
 					context.waitTicks(12);
@@ -161,6 +164,29 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 		}
 		server.runCommand(String.format("tp @a %.2f %.2f %.2f 180 %d", view[3], view[4], view[5], pitch));
 		context.waitTicks(2);
+	}
+
+	/** The chat buttons pause and resume the show without a confirmation prompt, and the music pauses with it. */
+	private static void playbackButtons(ClientGameTestContext context, TestServerContext server) {
+		String before = context.computeOnClient(mc -> ClientShows.active().iterator().next().musicState());
+		clickButton(context, "pause");
+		boolean paused = server.computeOnServer(s -> ShowPlayer.active().getFirst().paused());
+		String during = context.computeOnClient(mc -> ClientShows.active().iterator().next().musicState());
+		boolean prompt = context.computeOnClient(mc -> mc.gui.screen() != null);
+		clickButton(context, "resume");
+		boolean resumed = !server.computeOnServer(s -> ShowPlayer.active().getFirst().paused());
+		String after = context.computeOnClient(mc -> ClientShows.active().iterator().next().musicState());
+		DroneShowMod.LOGGER.info("[test] buttons: music {} -> paused {} ({}), prompt {} -> resumed {} ({})",
+			before, paused, during, prompt, resumed, after);
+		if (!paused || !resumed || prompt || !before.equals("playing") || !during.equals("paused") || !after.equals("playing")) {
+			throw new AssertionError("playback buttons didn't pause and resume the show and its music");
+		}
+	}
+
+	private static void clickButton(ClientGameTestContext context, String action) {
+		context.runOnClient(mc -> mc.getConnection().send(new net.minecraft.network.protocol.common.ServerboundCustomClickActionPacket(
+			DroneShowMod.id("playback/" + action), java.util.Optional.empty())));
+		context.waitTicks(5);
 	}
 
 	private static void waitForShowData(ClientGameTestContext context) {
