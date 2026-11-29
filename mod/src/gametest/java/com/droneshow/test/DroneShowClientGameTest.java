@@ -164,7 +164,12 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 	}
 
 	private static void waitForShowData(ClientGameTestContext context) {
-		context.waitFor(mc -> !ClientShows.active().isEmpty() && ClientShows.active().iterator().next().transform() != null, 200);
+		// Big shows (thousands of drones) take a few seconds to arrive and parse; until the new show's state
+		// arrives (it queues behind the file), the client may still list the previous show.
+		context.waitFor(mc -> ClientShows.active().size() == 1
+			&& ClientShows.active().stream().allMatch(c -> c.show() != null && c.transform() != null
+			&& c.show().durationSeconds() == ShowPlayer.active().getFirst().show().durationSeconds()
+			&& c.show().droneCount() == ShowPlayer.active().getFirst().show().droneCount()), 1200);
 	}
 
 	/** Puts the player just beside one of the drones (as the client sees it), looking at it. */
