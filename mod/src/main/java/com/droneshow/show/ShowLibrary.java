@@ -14,9 +14,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Stream;
 
-/** The folder of .dshow files (<game dir>/droneshows) and a cache of the shows loaded from it. */
+/** The folder of show files (<game dir>/droneshows) and a cache of the shows loaded from it. */
 public class ShowLibrary {
-	public static final String EXTENSION = ".dshow";
+	/** Show file extensions, in the order they're looked up when two files share a name. */
+	public static final List<String> EXTENSIONS = List.of(".dshow", ".skyc");
 	private final Path folder;
 	private final Map<String, LoadedShow> cache = new HashMap<>();
 
@@ -34,10 +35,11 @@ public class ShowLibrary {
 			Path readme = this.folder.resolve("README.txt");
 			if (!Files.exists(readme)) {
 				Files.writeString(readme, """
-					Put drone show files (.dshow) in this folder, then in game run:
+					Put drone show files (.dshow, or Skybrush .skyc) in this folder, then in game run:
 					  /droneshow list
 					  /droneshow play <name>
-					Make .dshow files from Blender drone shows with converter/blend_to_dshow.py from the Drone Show mod repository.
+					Skybrush Studio for Blender exports .skyc files. Make .dshow files from other Blender drone shows with
+					converter/blend_to_dshow.py from the Drone Show mod repository.
 					""");
 			}
 		} catch (IOException e) {
@@ -49,8 +51,9 @@ public class ShowLibrary {
 	public List<String> list() {
 		try (Stream<Path> files = Files.list(this.folder)) {
 			return files.map(p -> p.getFileName().toString())
-				.filter(n -> n.toLowerCase(Locale.ROOT).endsWith(EXTENSION))
-				.map(n -> n.substring(0, n.length() - EXTENSION.length()))
+				.map(ShowLibrary::idOf)
+				.filter(id -> id != null)
+				.distinct()
 				.sorted()
 				.toList();
 		} catch (IOException e) {
@@ -61,10 +64,7 @@ public class ShowLibrary {
 	public synchronized LoadedShow get(String id) throws IOException {
 		LoadedShow loaded = this.cache.get(id);
 		if (loaded == null) {
-			Path file = this.folder.resolve(id + EXTENSION).normalize();
-			if (!file.startsWith(this.folder) || !Files.isRegularFile(file)) {
-				throw new IOException("no show named '" + id + "' in " + this.folder);
-			}
+			Path file = this.find(id);
 			long start = System.nanoTime();
 			byte[] bytes = Files.readAllBytes(file);
 			if (bytes.length > ShowPayloads.MAX_SHOW_BYTES) {
@@ -77,6 +77,27 @@ public class ShowLibrary {
 			this.cache.put(id, loaded);
 		}
 		return loaded;
+	}
+
+	/** A show file's id: its name without the extension, or null for files that aren't shows. */
+	private static String idOf(String fileName) {
+		String lower = fileName.toLowerCase(Locale.ROOT);
+		for (String extension : EXTENSIONS) {
+			if (lower.endsWith(extension)) {
+				return fileName.substring(0, fileName.length() - extension.length());
+			}
+		}
+		return null;
+	}
+
+	private Path find(String id) throws IOException {
+		for (String extension : EXTENSIONS) {
+			Path file = this.folder.resolve(id + extension).normalize();
+			if (file.startsWith(this.folder) && Files.isRegularFile(file)) {
+				return file;
+			}
+		}
+		throw new IOException("no show named '" + id + "' in " + this.folder);
 	}
 
 	private static String hash(byte[] bytes) {

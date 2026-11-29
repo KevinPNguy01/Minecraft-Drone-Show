@@ -74,7 +74,7 @@ public final class DroneShowCommand {
 		var shows = DroneShowMod.LIBRARY.list();
 		CommandSourceStack source = ctx.getSource();
 		if (shows.isEmpty()) {
-			source.sendSuccess(() -> Component.literal("No shows found. Put .dshow files in " + DroneShowMod.LIBRARY.folder()), false);
+			source.sendSuccess(() -> Component.literal("No shows found. Put .dshow or .skyc files in " + DroneShowMod.LIBRARY.folder()), false);
 			return 0;
 		}
 		source.sendSuccess(() -> Component.literal(shows.size() + " show(s) in " + DroneShowMod.LIBRARY.folder() + ":").withStyle(ChatFormatting.GOLD), false);

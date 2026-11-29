@@ -17,7 +17,7 @@ import java.util.zip.GZIPInputStream;
 /**
  * A baked drone show: every drone's position and LED color at a list of key times shared by all drones.
  * Positions are in blocks with Y up, relative to the show's ground origin. The audience stands on +Z looking toward -Z.
- * Loaded from a .dshow file (gzipped JSON):
+ * Loaded from a Skybrush .skyc file ({@link SkycImporter}) or a .dshow file (gzipped JSON):
  * <ul>
  * <li>{@code dshow/1} samples every drone at a fixed {@code rate} (converter/blend_to_dshow.py). Positions are
  * interpolated linearly, colors snap to the nearest sample.</li>
@@ -120,8 +120,11 @@ public record DroneShow(String id, String name, String credit, float[] times, by
 		return load(id, Files.readAllBytes(file));
 	}
 
-	/** Parses the bytes of a .dshow file. */
+	/** Parses the bytes of a .dshow file, or of a Skybrush .skyc file (see {@link SkycImporter}). */
 	public static DroneShow load(String id, byte[] bytes) throws IOException {
+		if (SkycImporter.isSkyc(bytes)) {
+			return SkycImporter.load(id, bytes);
+		}
 		try (InputStream in = new GZIPInputStream(new java.io.ByteArrayInputStream(bytes), 1 << 16);
 			 Reader reader = new InputStreamReader(in, StandardCharsets.UTF_8);
 			 JsonReader json = new JsonReader(reader)) {
