@@ -140,8 +140,11 @@ public final class DroneShowRenderer {
 				float half = buffers.glowSize[i] * 0.5F;
 				quad(buffer, pose, x, y, z, rx * half, ry * half, rz * half, ux * half, uy * half, uz * half, r, g, b, 200);
 				half *= 0.35F;
+				// The core is whiter like a real LED's hot spot, but only as much as the LED is bright: a dim brown
+				// must stay a dim brown, or dark colors (hair, shadows) wash out to the same beige as skin.
+				float white = 0.5F * Math.max(r, Math.max(g, b)) / 255.0F;
 				quad(buffer, pose, x, y, z, rx * half, ry * half, rz * half, ux * half, uy * half, uz * half,
-					(r + 255) / 2, (g + 255) / 2, (b + 255) / 2, 255);
+					Math.round(r + (255 - r) * white), Math.round(g + (255 - g) * white), Math.round(b + (255 - b) * white), 255);
 			}
 		});
 	}
