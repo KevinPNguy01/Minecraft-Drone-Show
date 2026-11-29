@@ -176,10 +176,18 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 		clickButton(context, "resume");
 		boolean resumed = !server.computeOnServer(s -> ShowPlayer.active().getFirst().paused());
 		String after = context.computeOnClient(mc -> ClientShows.active().iterator().next().musicState());
-		DroneShowMod.LOGGER.info("[test] buttons: music {} -> paused {} ({}), prompt {} -> resumed {} ({})",
-			before, paused, during, prompt, resumed, after);
+		double showBefore = server.computeOnServer(s -> (double) ShowPlayer.active().getFirst().seconds());
+		clickButton(context, "forward");
+		double showAfter = server.computeOnServer(s -> (double) ShowPlayer.active().getFirst().seconds());
+		String skipped = context.computeOnClient(mc -> ClientShows.active().iterator().next().musicState());
+		double songAt = context.computeOnClient(mc -> ClientShows.active().iterator().next().musicStartSeconds());
+		DroneShowMod.LOGGER.info("[test] buttons: music {} -> paused {} ({}), prompt {} -> resumed {} ({}) -> skipped {} -> {} s "
+			+ "(music {} from {} s)", before, paused, during, prompt, resumed, after, showBefore, showAfter, skipped, songAt);
 		if (!paused || !resumed || prompt || !before.equals("playing") || !during.equals("paused") || !after.equals("playing")) {
 			throw new AssertionError("playback buttons didn't pause and resume the show and its music");
+		}
+		if (showAfter - showBefore < 9 || !skipped.equals("playing") || Math.abs(songAt - (showAfter + 1.5)) > 0.5) {
+			throw new AssertionError("skipping didn't carry the music along");
 		}
 	}
 

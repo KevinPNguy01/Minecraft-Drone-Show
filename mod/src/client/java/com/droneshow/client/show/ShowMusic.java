@@ -13,24 +13,32 @@ import net.minecraft.sounds.SoundSource;
 
 /**
  * A show's music disc, heard the same wherever the listener is (a jukebox would fade out long before a show 150 blocks
- * away). It plays on the Jukebox/Note Blocks volume slider, pauses and resumes with the show, and fades out when the
- * show stops instead of cutting off.
+ * away). It plays on the Jukebox/Note Blocks volume slider, follows the show's pauses and jumps, and fades out when
+ * the show stops instead of cutting off.
  */
-final class ShowMusic extends AbstractTickableSoundInstance {
-	private static final int FADE_TICKS = 40;
+public final class ShowMusic extends AbstractTickableSoundInstance {
+	private final double startSeconds;
+	private int fadeTicks;
 	private int fade = -1;
 	private boolean paused;
 
-	ShowMusic(Identifier sound) {
+	/** The song {@code sound}, started {@code startSeconds} in (see SoundEngineMixin). */
+	ShowMusic(Identifier sound, double startSeconds) {
 		super(SoundEvent.createVariableRangeEvent(sound), SoundSource.RECORDS, SoundInstance.createUnseededRandom());
 		this.relative = true;
 		this.attenuation = SoundInstance.Attenuation.NONE;
 		this.looping = false;
+		this.startSeconds = Math.max(0, startSeconds);
 	}
 
-	void fadeOut() {
+	public double startSeconds() {
+		return this.startSeconds;
+	}
+
+	void fadeOut(int ticks) {
 		if (this.fade < 0) {
-			this.fade = FADE_TICKS;
+			this.fadeTicks = Math.max(1, ticks);
+			this.fade = this.fadeTicks;
 		}
 	}
 
@@ -60,7 +68,7 @@ final class ShowMusic extends AbstractTickableSoundInstance {
 			this.onChannel(Channel::pause);
 		}
 		if (this.fade >= 0) {
-			this.volume = this.fade / (float) FADE_TICKS;
+			this.volume = this.fade / (float) this.fadeTicks;
 			if (this.fade-- == 0) {
 				this.stop();
 			}

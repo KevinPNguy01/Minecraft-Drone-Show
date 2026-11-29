@@ -80,34 +80,37 @@ public final class ClientShows {
 		private @Nullable ShowTransform transform;
 		private @Nullable ShowMusic music;
 		private static final double SEEK_SECONDS = 2.0;
+		private static final int STOP_FADE_TICKS = 40;
+		private static final int SWAP_FADE_TICKS = 4;
 
 		ClientShow(ShowPayloads.ShowState state) {
 			this.update(state);
 		}
 
 		/**
-		 * The music starts with the show (and again if it's restarted). Someone arriving mid-show watches without it:
-		 * a sound can't start partway through.
+		 * Starts the music where the show is: from the top when it's played (it starts with the 1.5 s wait), partway
+		 * through after a skip or for someone who joins mid-show.
 		 */
 		private void startMusic() {
 			ShowPayloads.ShowState state = this.state;
 			Identifier sound = Identifier.tryParse(state.music());
+			DroneShow show = this.show();
 			if (this.music == null && !state.music().isEmpty() && sound != null && !state.paused()
-				&& state.seconds() <= 0.5F) {
+				&& (show == null || this.seconds < show.durationSeconds())) {
 				Minecraft mc = Minecraft.getInstance();
 				mc.getMusicManager().stopPlaying();  // the disc takes over from the game's own music
-				this.music = new ShowMusic(sound);
+				this.music = new ShowMusic(sound, this.seconds + ShowPlayer.START_DELAY_TICKS / (double) ShowPlayer.TICKS_PER_SECOND);
 				DroneShowMod.LOGGER.info("Playing {} with show {}: {}", sound, state.id(), mc.getSoundManager().play(this.music));
 			}
 		}
 
 		void update(ShowPayloads.ShowState state) {
-			// Jumping in the show (seek) leaves the music out of step with it, so it fades out; jumping back to the
-			// start plays it again. Small corrections from the server's regular time updates don't count. Pausing
-			// pauses the music, and it carries on from there.
+			// Jumping in the show (seek, skip, restart) quickly fades the music out and starts it again at the new
+			// moment. Small corrections from the server's regular time updates don't count. Pausing pauses the
+			// music, and it carries on from there.
 			boolean jumped = Math.abs(state.seconds() - this.seconds) > SEEK_SECONDS;
 			if (jumped) {
-				this.stopMusic();
+				this.stopMusic(SWAP_FADE_TICKS);
 			}
 			this.state = state;
 			this.seconds = state.seconds();
@@ -116,6 +119,11 @@ public final class ClientShows {
 			} else {
 				this.startMusic();
 			}
+		}
+
+		/** How far into the song the current music started, or -1 without music: for tests and debugging. */
+		public double musicStartSeconds() {
+			return this.music == null ? -1 : this.music.startSeconds();
 		}
 
 		/** "none", "playing", "paused" or "stopped": for tests and debugging. */
@@ -127,9 +135,12 @@ public final class ClientShows {
 		}
 
 		void stopMusic() {
+			this.stopMusic(STOP_FADE_TICKS);
+		}
+
+		private void stopMusic(int fadeTicks) {
 			if (this.music != null) {
-				DroneShowMod.LOGGER.info("Fading out the music of show {} at {} s", this.state.id(), this.seconds);
-				this.music.fadeOut();
+				this.music.fadeOut(fadeTicks);
 				this.music = null;
 			}
 		}
