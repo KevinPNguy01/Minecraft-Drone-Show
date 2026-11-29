@@ -24,11 +24,12 @@ import java.util.zip.GZIPInputStream;
  * <li>{@code dshow/2} has explicit key {@code times} and an {@code ease} per segment between keys (0 linear,
  * 1 smoothstep), so a formation held for 30 s costs two keys (generator/). Positions and colors are both
  * interpolated with the segment's easing. Optional {@code view_distance}: how far from the show's center the
- * audience should stand, in blocks.</li>
+ * audience should stand, in blocks. Optional {@code music}: a music disc every viewer hears from the moment the show
+ * is played, by its name ({@code otherside}) or its sound event ({@code minecraft:music_disc.otherside}).</li>
  * </ul>
  */
 public record DroneShow(String id, String name, String credit, float[] times, byte[] ease, boolean blendColors,
-						List<float[]> positions, List<int[]> colors, float spacing, float viewDistance) {
+						List<float[]> positions, List<int[]> colors, float spacing, float viewDistance, String music) {
 	public static final byte EASE_LINEAR = 0;
 	public static final byte EASE_SMOOTH = 1;
 	/** LED colors whose brightest channel is at or below this count as off. */
@@ -36,6 +37,15 @@ public record DroneShow(String id, String name, String credit, float[] times, by
 
 	public static boolean isLit(int color) {
 		return Math.max(color >> 16 & 0xFF, Math.max(color >> 8 & 0xFF, color & 0xFF)) > OFF_THRESHOLD;
+	}
+
+	/** The sound event of the show's music disc, or "" for none: a bare disc name means Minecraft's disc. */
+	public String musicSound() {
+		String m = this.music.strip();
+		if (m.isEmpty() || m.contains(":")) {
+			return m;
+		}
+		return m.contains(".") ? "minecraft:" + m : "minecraft:music_disc." + m;
 	}
 
 	public int droneCount() {
@@ -136,6 +146,7 @@ public record DroneShow(String id, String name, String credit, float[] times, by
 			float[] times = null;
 			int[] ease = null;
 			float viewDistance = 0;
+			String music = "";
 			List<float[]> positions = new ArrayList<>();
 			List<int[]> colors = new ArrayList<>();
 
@@ -150,6 +161,7 @@ public record DroneShow(String id, String name, String credit, float[] times, by
 					case "times" -> times = readFloats(json);
 					case "ease" -> ease = readInts(json);
 					case "view_distance" -> viewDistance = (float) json.nextDouble();
+					case "music" -> music = json.nextString();
 					case "drones" -> {
 						json.beginArray();
 						while (json.hasNext()) {
@@ -204,7 +216,7 @@ public record DroneShow(String id, String name, String credit, float[] times, by
 				}
 			}
 			return new DroneShow(id, name, credit, times, easing, v2, positions, colors, typicalSpacing(times.length, positions, colors),
-				viewDistance);
+				viewDistance, music);
 		}
 	}
 

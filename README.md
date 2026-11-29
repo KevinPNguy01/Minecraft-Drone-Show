@@ -53,7 +53,9 @@ Gzipped JSON, one sample per drone every 1/`rate` seconds:
 
 Positions are in blocks (meters), Y up, with the lowest point of the show at y = 0. The audience stands on +Z looking toward -Z. Colors are `0xRRGGBB`; black means the LED is off.
 
-`dshow/2` stores key moments instead of a fixed rate, so big shows stay small (a formation held for 30 seconds costs two keys). `times` lists the key times in seconds, `ease` has one entry per gap between keys (`0` linear, `1` smoothstep), and each drone has one position and one color per key. Positions and colors blend between keys. An optional `view_distance` (blocks) tells `/droneshow play` how far away to put the show when no distance is given.
+`dshow/2` stores key moments instead of a fixed rate, so big shows stay small (a formation held for 30 seconds costs two keys). `times` lists the key times in seconds, `ease` has one entry per gap between keys (`0` linear, `1` smoothstep), and each drone has one position and one color per key. Positions and colors blend between keys. An optional `view_distance` (blocks) tells `/droneshow play` how far away to put the show when no distance is given. An optional `music` names a music disc (`"otherside"`, `"pigstep"`, or a sound event like `"minecraft:music_disc.cat"`) that everyone watching hears from the moment the show is played, on the Jukebox/Note Blocks volume; it fades out when the show stops, is paused or is jumped with `seek`.
+
+Every show waits 1.5 seconds after `/droneshow play` with its drones sitting on the ground, so every player's game has time to receive it before it starts.
 
 ```json
 {"format": "dshow/2", "name": "...", "credit": "...", "times": [0, 3, 7.5], "ease": [0, 1],

@@ -485,7 +485,7 @@ class Timeline:
         self.key(duration, targets[perm], np.asarray(colors)[perm])
         return perm
 
-    def write(self, path, name, credit, view_distance=None):
+    def write(self, path, name, credit, view_distance=None, music=None):
         times = [round(t, 3) for t in self.times]
         P = np.stack(self.keys_pos, axis=1)  # n x K x 3
         C = np.stack(self.keys_col, axis=1)  # n x K
@@ -501,6 +501,9 @@ class Timeline:
         if view_distance:
             # How far from the show's center the audience should stand (blocks); /droneshow play uses it.
             data["view_distance"] = view_distance
+        if music:
+            # A music disc everyone hears from the moment the show is played ("otherside", "pigstep", ...).
+            data["music"] = music
         raw = json.dumps(data, separators=(",", ":")).encode("utf-8")
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         with gzip.open(path, "wb", compresslevel=9) as f:

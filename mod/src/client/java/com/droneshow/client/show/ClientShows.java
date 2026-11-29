@@ -14,6 +14,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.minecraft.client.Minecraft;
+import net.minecraft.resources.Identifier;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -41,20 +43,28 @@ public final class ClientShows {
 		ClientPlayNetworking.registerGlobalReceiver(ShowPayloads.ShowState.TYPE, (payload, context) -> {
 			ClientShow show = ACTIVE.get(payload.id());
 			if (show == null || !show.state.hash().equals(payload.hash())) {
-				ACTIVE.put(payload.id(), new ClientShow(payload));
+				ClientShow old = ACTIVE.put(payload.id(), new ClientShow(payload));
+				if (old != null) {
+					old.stopMusic();
+				}
 			} else {
 				show.update(payload);
 			}
 		});
 		ClientPlayNetworking.registerGlobalReceiver(ShowPayloads.ShowStop.TYPE, (payload, context) -> {
 			if (payload.id() == ShowPayloads.ShowStop.ALL) {
+				ACTIVE.values().forEach(ClientShow::stopMusic);
 				ACTIVE.clear();
 			} else {
-				ACTIVE.remove(payload.id());
+				ClientShow stopped = ACTIVE.remove(payload.id());
+				if (stopped != null) {
+					stopped.stopMusic();
+				}
 			}
 		});
 		ClientTickEvents.END_CLIENT_TICK.register(client -> ACTIVE.values().forEach(ClientShow::tick));
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+			ACTIVE.values().forEach(ClientShow::stopMusic);
 			ACTIVE.clear();
 			DATA.clear();
 		});
@@ -68,14 +78,36 @@ public final class ClientShows {
 		private ShowPayloads.ShowState state;
 		private double seconds;
 		private @Nullable ShowTransform transform;
+		private @Nullable ShowMusic music;
 
 		ClientShow(ShowPayloads.ShowState state) {
 			this.update(state);
+			// The music starts with the show. Someone arriving mid-show watches without it: a sound can't start
+			// partway through.
+			Identifier sound = Identifier.tryParse(state.music());
+			if (!state.music().isEmpty() && sound != null && !state.paused()
+				&& state.seconds() <= 0.5F) {
+				Minecraft mc = Minecraft.getInstance();
+				mc.getMusicManager().stopPlaying();  // the disc takes over from the game's own music
+				this.music = new ShowMusic(sound);
+				mc.getSoundManager().play(this.music);
+			}
 		}
 
 		void update(ShowPayloads.ShowState state) {
+			// Pausing or jumping in the show leaves the music out of step with it, so it fades out.
+			if (state.paused() || Math.abs(state.seconds() - this.seconds) > 1.0) {
+				this.stopMusic();
+			}
 			this.state = state;
 			this.seconds = state.seconds();
+		}
+
+		void stopMusic() {
+			if (this.music != null) {
+				this.music.fadeOut();
+				this.music = null;
+			}
 		}
 
 		void tick() {

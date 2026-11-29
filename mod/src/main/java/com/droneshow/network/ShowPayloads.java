@@ -48,13 +48,13 @@ public final class ShowPayloads {
 	 * Sent when a show starts, seeks, pauses or resumes, and every few seconds to keep clients in step.
 	 */
 	public record ShowState(int id, String hash, double x, double y, double z, float facingX, float facingZ, float scale,
-							float seconds, boolean paused) implements CustomPacketPayload {
+							float seconds, boolean paused, String music) implements CustomPacketPayload {
 		public static final Type<ShowState> TYPE = new Type<>(DroneShowMod.id("show_state"));
 		public static final StreamCodec<FriendlyByteBuf, ShowState> CODEC = CustomPacketPayload.codec(ShowState::write, ShowState::new);
 
 		private ShowState(FriendlyByteBuf buf) {
 			this(buf.readVarInt(), buf.readUtf(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
-				buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readBoolean());
+				buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readBoolean(), buf.readUtf());
 		}
 
 		private void write(FriendlyByteBuf buf) {
@@ -68,6 +68,7 @@ public final class ShowPayloads {
 			buf.writeFloat(this.scale);
 			buf.writeFloat(this.seconds);
 			buf.writeBoolean(this.paused);
+			buf.writeUtf(this.music);
 		}
 
 		@Override

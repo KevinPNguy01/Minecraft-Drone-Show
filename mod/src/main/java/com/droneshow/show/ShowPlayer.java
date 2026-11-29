@@ -22,6 +22,11 @@ import net.minecraft.world.phys.Vec3;
  */
 public final class ShowPlayer {
 	public static final int TICKS_PER_SECOND = 20;
+	/**
+	 * A show waits this long after it's played, its drones sitting on the ground as they are at the start. It gives
+	 * everyone's client time to receive and read the show (a second or so for a big one) so nobody misses the start.
+	 */
+	public static final int START_DELAY_TICKS = 30;
 	/** Drones stay on their final position this long before they disappear. */
 	private static final int END_HOLD_TICKS = 3 * TICKS_PER_SECOND;
 	/** How often the server re-sends every show's time so clients don't drift. */
@@ -89,7 +94,7 @@ public final class ShowPlayer {
 		private final double scale;
 		/** Players currently being shown this show. */
 		private final Set<UUID> audience = new HashSet<>();
-		private int ticks;
+		private int ticks = -START_DELAY_TICKS;
 		private boolean paused;
 
 		ActiveShow(int id, LoadedShow loaded, ServerLevel level, Vec3 origin, Vec3 facing, double scale) {
@@ -166,7 +171,8 @@ public final class ShowPlayer {
 
 		private ShowPayloads.ShowState state() {
 			return new ShowPayloads.ShowState(this.id, this.loaded.hash(), this.origin.x, this.origin.y, this.origin.z,
-				(float) this.facing.x, (float) this.facing.z, (float) this.scale, this.seconds(), this.paused);
+				(float) this.facing.x, (float) this.facing.z, (float) this.scale, this.seconds(), this.paused,
+				this.show().musicSound());
 		}
 
 		private void broadcastState() {
