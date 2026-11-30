@@ -11,8 +11,8 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
  * then only small state messages; each client moves and draws the drones itself, so render distance doesn't matter.
  */
 public final class ShowPayloads {
-	/** Largest show file the server will send (the 49-drone, 5.5 minute Christmas show is 2.5 MB). */
-	public static final int MAX_SHOW_BYTES = 64 * 1024 * 1024;
+	/** Largest show the server will send (as {@code ShowCodec} writes it). */
+	public static final int MAX_SHOW_BYTES = 192 * 1024 * 1024;
 
 	private ShowPayloads() {
 	}
@@ -23,7 +23,7 @@ public final class ShowPayloads {
 		PayloadTypeRegistry.clientboundPlay().register(ShowStop.TYPE, ShowStop.CODEC);
 	}
 
-	/** A whole .dshow file. */
+	/** A whole show, as {@code ShowCodec} writes it. */
 	public record ShowData(String hash, byte[] bytes) implements CustomPacketPayload {
 		public static final Type<ShowData> TYPE = new Type<>(DroneShowMod.id("show_data"));
 		public static final StreamCodec<FriendlyByteBuf, ShowData> CODEC = CustomPacketPayload.codec(ShowData::write, ShowData::new);

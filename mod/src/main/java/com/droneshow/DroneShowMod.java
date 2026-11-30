@@ -2,6 +2,7 @@ package com.droneshow;
 
 import com.droneshow.command.DroneShowCommand;
 import com.droneshow.network.ShowPayloads;
+import com.droneshow.show.BlenderConverter;
 import com.droneshow.show.ShowLibrary;
 import com.droneshow.show.ShowPlayer;
 import net.fabricmc.api.ModInitializer;
@@ -31,7 +32,10 @@ public class DroneShowMod implements ModInitializer {
 		CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> DroneShowCommand.register(dispatcher));
 		ServerTickEvents.END_SERVER_TICK.register(server -> ShowPlayer.tick());
 		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> ShowPlayer.onDisconnect(handler.getPlayer()));
-		ServerLifecycleEvents.SERVER_STOPPING.register(server -> ShowPlayer.stopAll());
+		ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+			ShowPlayer.stopAll();
+			BlenderConverter.stop();
+		});
 		LOGGER.info("Drone Show loaded; show folder: {}", LIBRARY.folder());
 	}
 }

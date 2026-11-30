@@ -3,6 +3,8 @@ package com.droneshow.client.show;
 import com.droneshow.DroneShowMod;
 import com.droneshow.network.ShowPayloads;
 import com.droneshow.show.DroneShow;
+import com.droneshow.show.LoadedShow;
+import com.droneshow.show.ShowCodec;
 import com.droneshow.show.ShowPlayer;
 import com.droneshow.show.ShowTransform;
 import java.io.IOException;
@@ -25,21 +27,38 @@ import org.jspecify.annotations.Nullable;
 public final class ClientShows {
 	/** Parsed show files by hash. Kept for the whole connection so replays don't resend them. */
 	private static final Map<String, DroneShow> DATA = new ConcurrentHashMap<>();
+	/** Whether a single-player game uses the show its server has read, instead of the one it's sent: tests turn it off. */
+	public static volatile boolean sharing = true;
+	/** Counts connections that ended, so what was still being read then is dropped. */
+	private static int connections;
 	private static final Map<Integer, ClientShow> ACTIVE = new LinkedHashMap<>();
 
 	private ClientShows() {
 	}
 
 	public static void register() {
-		ClientPlayNetworking.registerGlobalReceiver(ShowPayloads.ShowData.TYPE, (payload, context) ->
-			// Parsing a big show takes ~100 ms, so do it off the render thread.
+		ClientPlayNetworking.registerGlobalReceiver(ShowPayloads.ShowData.TYPE, (payload, context) -> {
+			// In single player the server in this same game has already read the show.
+			LoadedShow here = sharing && context.client().hasSingleplayerServer() ? DroneShowMod.LIBRARY.withHash(payload.hash()) : null;
+			if (here != null) {
+				DATA.put(payload.hash(), here.show());
+				return;
+			}
+			// Reading a big show takes seconds, so do it off the render thread.
+			int connection = connections;
 			CompletableFuture.runAsync(() -> {
 				try {
-					DATA.put(payload.hash(), DroneShow.load(payload.hash(), payload.bytes()));
-				} catch (IOException e) {
+					DroneShow show = ShowCodec.read(payload.hash(), payload.bytes());
+					context.client().execute(() -> {
+						if (connection == connections) {
+							DATA.put(payload.hash(), show);
+						}
+					});
+				} catch (IOException | RuntimeException | OutOfMemoryError e) {
 					DroneShowMod.LOGGER.error("Could not read show {} from server", payload.hash(), e);
 				}
-			}));
+			});
+		});
 		ClientPlayNetworking.registerGlobalReceiver(ShowPayloads.ShowState.TYPE, (payload, context) -> {
 			ClientShow show = ACTIVE.get(payload.id());
 			if (show == null || !show.state.hash().equals(payload.hash())) {
@@ -73,6 +92,7 @@ public final class ClientShows {
 			ACTIVE.values().forEach(ClientShow::stopMusic);
 			ACTIVE.clear();
 			DATA.clear();
+			connections++;
 		});
 	}
 

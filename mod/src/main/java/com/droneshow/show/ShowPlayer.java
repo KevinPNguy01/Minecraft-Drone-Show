@@ -39,6 +39,7 @@ public final class ShowPlayer {
 	/** Show file hashes each online player has already received. */
 	private static final Map<UUID, Set<String>> SENT_DATA = new HashMap<>();
 	private static int nextId = 1;
+	private static int stops;
 
 	private ShowPlayer() {
 	}
@@ -57,7 +58,13 @@ public final class ShowPlayer {
 		return ACTIVE;
 	}
 
+	/** How many times shows were stopped: a show that was loading meanwhile doesn't start. */
+	public static int stops() {
+		return stops;
+	}
+
 	public static int stopAll() {
+		stops++;
 		int n = ACTIVE.size();
 		ACTIVE.forEach(ActiveShow::stop);
 		ACTIVE.clear();

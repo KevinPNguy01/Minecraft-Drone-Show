@@ -7,8 +7,6 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -18,7 +16,7 @@ import org.jspecify.annotations.Nullable;
 /**
  * A baked drone show: every drone's position and LED color at a list of key times shared by all drones.
  * Positions are in blocks with Y up, relative to the show's ground origin. The audience stands on +Z looking toward -Z.
- * Loaded from a Skybrush .skyc file ({@link SkycImporter}) or a .dshow file (gzipped JSON):
+ * Loaded from a file made by other software ({@link ShowImporter}) or a .dshow file (gzipped JSON):
  * <ul>
  * <li>{@code dshow/1} samples every drone at a fixed {@code rate} (converter/blend_to_dshow.py). Positions are
  * interpolated linearly, colors snap to the nearest sample.</li>
@@ -38,6 +36,8 @@ public record DroneShow(String id, String name, String credit, float[] times, by
 	public static final byte EASE_SMOOTH = 1;
 	/** LED colors whose brightest channel is at or below this count as off. */
 	public static final int OFF_THRESHOLD = 10;
+	/** Nothing in a show is farther from its center than this, in blocks: beyond it, something is wrong. */
+	static final float MAX_DISTANCE = 1_000_000;
 
 	public static boolean isLit(int color) {
 		return Math.max(color >> 16 & 0xFF, Math.max(color >> 8 & 0xFF, color & 0xFF)) > OFF_THRESHOLD;
@@ -130,15 +130,7 @@ public record DroneShow(String id, String name, String credit, float[] times, by
 		return b;
 	}
 
-	public static DroneShow load(String id, Path file) throws IOException {
-		return load(id, Files.readAllBytes(file));
-	}
-
-	/** Parses the bytes of a .dshow file, or of a Skybrush .skyc file (see {@link SkycImporter}). */
-	public static DroneShow load(String id, byte[] bytes) throws IOException {
-		if (SkycImporter.isSkyc(bytes)) {
-			return SkycImporter.load(id, bytes);
-		}
+	static DroneShow loadDshow(String id, byte[] bytes) throws IOException {
 		try (InputStream in = new GZIPInputStream(new java.io.ByteArrayInputStream(bytes), 1 << 16);
 			 Reader reader = new InputStreamReader(in, StandardCharsets.UTF_8);
 			 JsonReader json = new JsonReader(reader)) {
@@ -183,7 +175,7 @@ public record DroneShow(String id, String name, String credit, float[] times, by
 			boolean v2;
 			if (format != null && format.startsWith("dshow/1")) {
 				v2 = false;
-				if (samples < 1 || rate < 1) {
+				if (samples < 1 || rate < 1 || positions.isEmpty() || samples != colors.getFirst().length) {
 					throw new IOException("show has no samples");
 				}
 				times = new float[samples];

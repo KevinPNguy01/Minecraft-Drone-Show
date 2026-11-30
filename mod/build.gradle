@@ -30,6 +30,8 @@ fabricApi {
 		modId = "droneshow-test"
 		enableGameTests = false
 		enableClientGameTests = true
+		// The dedicated server test needs Minecraft's EULA accepted: setting DRONESHOW_TEST_SERVER says you do.
+		eula = providers.environmentVariable("DRONESHOW_TEST_SERVER").isPresent()
 	}
 }
 
@@ -48,6 +50,11 @@ processResources {
 
 	filesMatching("fabric.mod.json") {
 		expand "version": version
+	}
+
+	// /droneshow convert gives this script to Blender.
+	from("../converter/blend_to_dshow.py") {
+		into "droneshow"
 	}
 }
 
@@ -69,7 +76,7 @@ jar {
 	def projectName = project.name
 	inputs.property "projectName", projectName
 
-	from("LICENSE") {
+	from("../LICENSE") {
 		rename { "${it}_$projectName"}
 	}
 }

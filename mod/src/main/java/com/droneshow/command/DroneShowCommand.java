@@ -1,6 +1,7 @@
 package com.droneshow.command;
 
 import com.droneshow.DroneShowMod;
+import com.droneshow.show.BlenderConverter;
 import com.droneshow.show.DroneShow;
 import com.droneshow.show.LoadedShow;
 import com.droneshow.show.ShowPlayer;
@@ -9,11 +10,16 @@ import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import java.io.IOException;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -22,9 +28,14 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * /droneshow list | play <show> [distance] [scale] | seek <seconds> | skip <seconds> | restart | stop | pause | resume
- * | controls | reload
+ * | controls | reload | convert <file>
  */
 public final class DroneShowCommand {
+	/** Shows being read from their files. */
+	private static final Set<String> LOADING = ConcurrentHashMap.newKeySet();
+	/** In {@link #LOADING} while Blender converts something: not a name a file can have. */
+	private static final String CONVERTING = "/convert";
+
 	private DroneShowCommand() {
 	}
 
@@ -32,8 +43,7 @@ public final class DroneShowCommand {
 		dispatcher.register(Commands.literal("droneshow")
 			// Anyone can run shows in their own single-player world; servers need operator permission.
 			// (Minecraft also tests this against a placeholder source with no server, hence the null check.)
-			.requires(source -> (source.getServer() != null && source.getServer().isSingleplayer())
-				|| Commands.hasPermission(Commands.LEVEL_GAMEMASTERS).test(source))
+			.requires(source -> isOwner(source) || Commands.hasPermission(Commands.LEVEL_GAMEMASTERS).test(source))
 			.then(Commands.literal("list").executes(DroneShowCommand::list))
 			.then(Commands.literal("play")
 				.then(Commands.argument("show", StringArgumentType.string())
@@ -83,11 +93,29 @@ public final class DroneShowCommand {
 			}))
 			.then(Commands.literal("pause").executes(ctx -> setPaused(ctx, true)))
 			.then(Commands.literal("resume").executes(ctx -> setPaused(ctx, false)))
+			.then(Commands.literal("convert")
+				// It starts a program on the server's computer, so on servers that's for those who run it.
+				.requires(source -> isOwner(source) || Commands.hasPermission(Commands.LEVEL_OWNERS).test(source))
+				.then(Commands.argument("file", StringArgumentType.string())
+					.suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+						BlenderConverter.candidates(DroneShowMod.LIBRARY.folder()).stream().map(DroneShowCommand::quoteIfNeeded), builder))
+					.executes(DroneShowCommand::convert)))
 			.then(Commands.literal("reload").executes(ctx -> {
 				DroneShowMod.LIBRARY.clearCache();
 				ctx.getSource().sendSuccess(() -> Component.literal("Show files will be re-read on next play."), false);
 				return 1;
 			})));
+	}
+
+	/** Whether this is the player whose single-player world it is, also when it's open to LAN. */
+	public static boolean isOwner(CommandSourceStack source) {
+		return source.getServer() != null && source.getPlayer() != null
+			&& source.getServer().isSingleplayerOwner(source.getPlayer().nameAndId());
+	}
+
+	/** Error messages can quote the file, and chat can only take so much. */
+	private static Component failure(String text) {
+		return Component.literal(text.length() > 500 ? text.substring(0, 500) + "..." : text);
 	}
 
 	private static String quoteIfNeeded(String id) {
@@ -97,8 +125,11 @@ public final class DroneShowCommand {
 	private static int list(CommandContext<CommandSourceStack> ctx) {
 		var shows = DroneShowMod.LIBRARY.list();
 		CommandSourceStack source = ctx.getSource();
+		for (String problem : DroneShowMod.LIBRARY.unsupported()) {
+			source.sendSuccess(() -> Component.literal("Can't play " + problem + ".").withStyle(ChatFormatting.YELLOW), false);
+		}
 		if (shows.isEmpty()) {
-			source.sendSuccess(() -> Component.literal("No shows found. Put .dshow or .skyc files in " + DroneShowMod.LIBRARY.folder()), false);
+			source.sendSuccess(() -> Component.literal("No shows found. Put .skyc, .vviz, .csv, .zip, .blend, .fbx, .glb or .dshow files in " + DroneShowMod.LIBRARY.folder()), false);
 			return 0;
 		}
 		source.sendSuccess(() -> Component.literal(shows.size() + " show(s) in " + DroneShowMod.LIBRARY.folder() + ":").withStyle(ChatFormatting.GOLD), false);
@@ -108,16 +139,88 @@ public final class DroneShowCommand {
 		return shows.size();
 	}
 
+	/** Converts a show with the Blender on this computer, which takes a while. */
+	private static int convert(CommandContext<CommandSourceStack> ctx) {
+		CommandSourceStack source = ctx.getSource();
+		String file = StringArgumentType.getString(ctx, "file");
+		if (!LOADING.add(CONVERTING)) {
+			source.sendFailure(Component.literal("A file is already being converted."));
+			return 0;
+		}
+		source.sendSuccess(() -> Component.literal("Converting " + file + " with Blender. This can take a few minutes...").withStyle(ChatFormatting.GRAY), false);
+		MinecraftServer server = source.getServer();
+		Thread.ofPlatform().daemon().name("Drone show converter").start(() -> {
+			Component message;
+			boolean done = false;
+			try {
+				String id = BlenderConverter.convert(DroneShowMod.LIBRARY.folder(), file);
+				message = Component.literal("Converted. Play it with /droneshow play " + quoteIfNeeded(id));
+				done = true;
+			} catch (IOException | RuntimeException e) {
+				DroneShowMod.LOGGER.warn("Could not convert {}", file, e);
+				message = failure("Could not convert " + file + ": " + (e instanceof IOException ? e.getMessage() : e.toString()));
+			} finally {
+				LOADING.remove(CONVERTING);
+			}
+			boolean success = done;
+			Component text = message;
+			server.execute(() -> {
+				DroneShowMod.LIBRARY.clearCache();
+				if (success) {
+					source.sendSuccess(() -> text, false);
+				} else {
+					source.sendFailure(text);
+				}
+			});
+		});
+		return 1;
+	}
+
 	private static int play(CommandContext<CommandSourceStack> ctx, double distance, double scale) {
 		CommandSourceStack source = ctx.getSource();
 		String id = StringArgumentType.getString(ctx, "show");
-		LoadedShow loaded;
-		try {
-			loaded = DroneShowMod.LIBRARY.get(id);
-		} catch (IOException e) {
-			source.sendFailure(Component.literal("Could not load show '" + id + "': " + e.getMessage()));
+		LoadedShow ready = DroneShowMod.LIBRARY.loaded(id);
+		if (ready != null) {
+			return start(source, ready, distance, scale);
+		}
+		// Reading a big show takes seconds, so the game goes on meanwhile. Stopping cancels it.
+		if (!LOADING.add(id)) {
+			source.sendFailure(Component.literal("'" + id + "' is still loading."));
 			return 0;
 		}
+		int stops = ShowPlayer.stops();
+		source.sendSuccess(() -> Component.literal("Loading " + id + "...").withStyle(ChatFormatting.GRAY), false);
+		MinecraftServer server = source.getServer();
+		CompletableFuture.supplyAsync(() -> {
+			try {
+				return DroneShowMod.LIBRARY.get(id);
+			} catch (IOException e) {
+				throw new CompletionException(e);
+			} finally {
+				LOADING.remove(id);
+			}
+		}).whenCompleteAsync((loaded, error) -> {
+			if (error != null) {
+				Throwable cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
+				String why = cause instanceof IOException ? cause.getMessage()
+					: cause instanceof OutOfMemoryError ? "the game doesn't have enough memory for it" : cause.toString();
+				if (!(cause instanceof IOException)) {
+					DroneShowMod.LOGGER.error("Could not load show {}", id, cause);
+				}
+				source.sendFailure(failure("Could not load show '" + id + "': " + why));
+			} else if (server.isRunning() && ShowPlayer.stops() == stops) {
+				try {
+					start(source, loaded, distance, scale);
+				} catch (RuntimeException e) {
+					DroneShowMod.LOGGER.error("Could not start show {}", id, e);
+					source.sendFailure(failure("Could not start show '" + id + "': " + e));
+				}
+			}
+		}, server);
+		return 1;
+	}
+
+	private static int start(CommandSourceStack source, LoadedShow loaded, double distance, double scale) {
 		DroneShow show = loaded.show();
 
 		float[] b = show.bounds();

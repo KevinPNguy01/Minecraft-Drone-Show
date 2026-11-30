@@ -4,7 +4,6 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -13,8 +12,6 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 
 /**
  * Reads Skybrush show files (.skyc), the format Skybrush Studio for Blender exports. A .skyc file is a zip with a
@@ -30,22 +27,16 @@ import java.util.zip.ZipInputStream;
  */
 final class SkycImporter {
 	private static final double SAMPLE_RATE = 10.0;
-	/** Samples tested at once when dropping keys; a kept key is placed at least this often. */
-	private static final int WINDOW = 64;
-	private static final float POSITION_TOLERANCE = 0.05F;
-	private static final int COLOR_TOLERANCE = 6;
 	/** Light program keys per drone before decoding gives up (runaway loops). */
 	private static final int MAX_LIGHT_KEYS = 1 << 18;
+	private static final long MAX_ALL_LIGHT_KEYS = 1 << 24;
+	/** The same for commands, which needn't add keys. */
+	private static final int MAX_COMMANDS = 1 << 21;
 
 	private SkycImporter() {
 	}
 
-	static boolean isSkyc(byte[] bytes) {
-		return bytes.length >= 4 && bytes[0] == 'P' && bytes[1] == 'K' && bytes[2] == 3 && bytes[3] == 4;
-	}
-
-	static DroneShow load(String id, byte[] bytes) throws IOException {
-		Map<String, byte[]> entries = unzip(bytes);
+	static DroneShow load(String id, Map<String, byte[]> entries, ShowOptions options) throws IOException {
 		JsonObject show = parse(entries, "show.json");
 		String name = id;
 		if (show.has("meta") && show.getAsJsonObject("meta").has("title")) {
@@ -57,148 +48,43 @@ final class SkycImporter {
 		}
 		List<Trajectory> trajectories = new ArrayList<>();
 		List<Lights> lights = new ArrayList<>();
+		// Drones may share a file.
+		Map<JsonElement, Trajectory> known = new HashMap<>();
+		Map<JsonElement, Lights> knownLights = new HashMap<>();
 		double end = 0;
 		for (JsonElement element : drones) {
 			JsonObject settings = element.getAsJsonObject().getAsJsonObject("settings");
-			Trajectory trajectory = Trajectory.read(resolve(entries, settings.get("trajectory")));
+			JsonElement where = settings.get("trajectory");
+			Trajectory trajectory = known.get(where);
+			if (trajectory == null) {
+				trajectory = Trajectory.read(resolve(entries, where));
+				known.put(where, trajectory);
+			}
 			trajectories.add(trajectory);
 			end = Math.max(end, trajectory.end());
 			lights.add(null);
 		}
+		double[] times = TrackSampler.uniform(drones.size(), end, SAMPLE_RATE);
+		long budget = MAX_ALL_LIGHT_KEYS;
 		for (int d = 0; d < drones.size(); d++) {
 			JsonObject settings = drones.get(d).getAsJsonObject().getAsJsonObject("settings");
-			lights.set(d, settings.has("lights") ? Lights.read(resolve(entries, settings.get("lights")), end) : Lights.DARK);
-		}
-		return sample(id, name, trajectories, lights, end);
-	}
-
-	private static DroneShow sample(String id, String name, List<Trajectory> trajectories, List<Lights> lights, double end) {
-		int drones = trajectories.size();
-		int samples = Math.max(2, (int) Math.ceil(end * SAMPLE_RATE) + 1);
-		Cursor[] cursors = new Cursor[drones];
-		for (int d = 0; d < drones; d++) {
-			cursors[d] = new Cursor(trajectories.get(d), lights.get(d));
-		}
-		float[] times = new float[samples];
-		List<Integer> kept = new ArrayList<>();
-		// Window of samples: [sample][drone] positions (x, y, z) and colors.
-		float[][] winPos = new float[WINDOW + 1][drones * 3];
-		int[][] winColor = new int[WINDOW + 1][drones];
-		List<float[]> keptPos = new ArrayList<>();
-		List<int[]> keptColor = new ArrayList<>();
-		int start = 0;
-		sampleInto(cursors, 0.0, winPos[0], winColor[0]);
-		times[0] = 0;
-		kept.add(0);
-		keptPos.add(winPos[0].clone());
-		keptColor.add(winColor[0].clone());
-		while (start < samples - 1) {
-			int last = Math.min(samples - 1, start + WINDOW);
-			for (int s = start + 1; s <= last; s++) {
-				times[s] = (float) (s / SAMPLE_RATE);
-				sampleInto(cursors, times[s], winPos[s - start], winColor[s - start]);
-			}
-			// Greedily extend a straight segment from the anchor while every skipped sample stays within tolerance.
-			int anchor = 0;
-			int n = last - start;
-			while (anchor < n) {
-				int reach = anchor + 1;
-				while (reach + 1 <= n && fits(winPos, winColor, times, start, anchor, reach + 1)) {
-					reach++;
-				}
-				kept.add(start + reach);
-				keptPos.add(winPos[reach].clone());
-				keptColor.add(winColor[reach].clone());
-				anchor = reach;
-			}
-			// The window's last sample becomes the next window's anchor.
-			System.arraycopy(winPos[n], 0, winPos[0], 0, drones * 3);
-			System.arraycopy(winColor[n], 0, winColor[0], 0, drones);
-			start = last;
-		}
-
-		int keys = kept.size();
-		float[] keyTimes = new float[keys];
-		for (int k = 0; k < keys; k++) {
-			keyTimes[k] = times[kept.get(k)];
-		}
-		float floor = Float.MAX_VALUE;
-		for (float[] p : keptPos) {
-			for (int d = 0; d < drones; d++) {
-				floor = Math.min(floor, p[d * 3 + 1]);
-			}
-		}
-		List<float[]> positions = new ArrayList<>(drones);
-		List<int[]> colors = new ArrayList<>(drones);
-		for (int d = 0; d < drones; d++) {
-			float[] pos = new float[keys * 3];
-			int[] color = new int[keys];
-			for (int k = 0; k < keys; k++) {
-				float[] p = keptPos.get(k);
-				pos[k * 3] = p[d * 3];
-				pos[k * 3 + 1] = p[d * 3 + 1] - floor;
-				pos[k * 3 + 2] = p[d * 3 + 2];
-				color[k] = keptColor.get(k)[d];
-			}
-			positions.add(pos);
-			colors.add(color);
-		}
-		return new DroneShow(id, name, "", keyTimes, new byte[keys - 1], true, positions, colors,
-			DroneShow.typicalSpacing(keys, positions, colors), 0, "", null);
-	}
-
-	/** Whether a straight segment from window sample {@code a} to {@code b} reproduces every sample between them. */
-	private static boolean fits(float[][] pos, int[][] color, float[] times, int start, int a, int b) {
-		float ta = times[start + a], tb = times[start + b];
-		float[] pa = pos[a], pb = pos[b];
-		int[] ca = color[a], cb = color[b];
-		for (int s = a + 1; s < b; s++) {
-			float f = (times[start + s] - ta) / (tb - ta);
-			float[] ps = pos[s];
-			for (int i = 0; i < ps.length; i++) {
-				if (Math.abs(pa[i] + (pb[i] - pa[i]) * f - ps[i]) > POSITION_TOLERANCE) {
-					return false;
+			JsonElement where = settings.get("lights");
+			Lights read = where == null ? Lights.DARK : knownLights.get(where);
+			if (read == null) {
+				read = Lights.read(resolve(entries, where), end);
+				knownLights.put(where, read);
+				budget -= read.times.length;
+				if (budget < 0) {
+					throw new IOException("its light programs are too long");
 				}
 			}
-			int[] cs = color[s];
-			for (int d = 0; d < cs.length; d++) {
-				if (ca[d] == cb[d] && cs[d] == ca[d]) {
-					continue;
-				}
-				for (int shift = 0; shift <= 16; shift += 8) {
-					float lo = ca[d] >> shift & 0xFF, hi = cb[d] >> shift & 0xFF;
-					if (Math.abs(lo + (hi - lo) * f - (cs[d] >> shift & 0xFF)) > COLOR_TOLERANCE) {
-						return false;
-					}
-				}
-			}
+			lights.set(d, read);
 		}
-		return true;
-	}
-
-	private static void sampleInto(Cursor[] cursors, double t, float[] pos, int[] color) {
-		double[] p = new double[3];
-		for (int d = 0; d < cursors.length; d++) {
-			cursors[d].position(t, p);
-			// Skybrush (x, y, z) with Z up and the audience on -Y; shows here are Y up with the audience on +Z.
-			pos[d * 3] = (float) p[0];
-			pos[d * 3 + 1] = (float) p[2];
-			pos[d * 3 + 2] = (float) -p[1];
-			color[d] = cursors[d].color(t);
+		List<Track> tracks = new ArrayList<>();
+		for (int d = 0; d < trajectories.size(); d++) {
+			tracks.add(new Cursor(trajectories.get(d), lights.get(d)));
 		}
-	}
-
-	private static Map<String, byte[]> unzip(byte[] bytes) throws IOException {
-		Map<String, byte[]> entries = new HashMap<>();
-		try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(bytes))) {
-			ZipEntry entry;
-			while ((entry = zip.getNextEntry()) != null) {
-				if (!entry.isDirectory()) {
-					entries.put(entry.getName(), zip.readAllBytes());
-				}
-			}
-		}
-		return entries;
+		return TrackSampler.sample(id, name, tracks, times, options.scale());
 	}
 
 	private static JsonObject parse(Map<String, byte[]> entries, String path) throws IOException {
@@ -297,11 +183,13 @@ final class SkycImporter {
 			int[] loopStart = new int[16], loopLeft = new int[16];
 			double[] loopTime = new double[16];
 			int depth = 0;
-			while (pc < code.length && keys.size() < MAX_LIGHT_KEYS && t <= showEnd + 1) {
+			int commands = 0;
+			while (pc < code.length && commands++ < MAX_COMMANDS && keys.size() < MAX_LIGHT_KEYS && t <= showEnd + 1) {
 				int command = code[pc++] & 0xFF;
 				int[] next = {pc};
+				boolean stop = false;
 				switch (command) {
-					case END -> pc = code.length;
+					case END -> stop = true;
 					case NOP -> {
 					}
 					case SLEEP -> {
@@ -369,11 +257,9 @@ final class SkycImporter {
 							depth--;
 						}
 					}
-					default -> pc = code.length; // unknown command: the executor stops here too
+					default -> stop = true; // unknown command: Skybrush stops here too
 				}
-				if (pc < code.length) {
-					pc = next[0];
-				}
+				pc = stop ? code.length : next[0];
 			}
 			return keys.build();
 		}
@@ -433,7 +319,7 @@ final class SkycImporter {
 	}
 
 	/** Reads a drone's position and color at increasing times, remembering where it got to. */
-	private static final class Cursor {
+	private static final class Cursor implements Track {
 		private final Trajectory trajectory;
 		private final Lights lights;
 		private int segment = 1;
@@ -444,7 +330,16 @@ final class SkycImporter {
 			this.lights = lights;
 		}
 
-		void position(double t, double[] out) {
+		@Override
+		public void position(double t, double[] out) {
+			this.skybrushPosition(t, out);
+			// Skybrush (x, y, z) with Z up and the audience on -Y; shows here are Y up with the audience on +Z.
+			double y = out[1];
+			out[1] = out[2];
+			out[2] = -y;
+		}
+
+		private void skybrushPosition(double t, double[] out) {
 			double[] times = this.trajectory.times();
 			int n = times.length;
 			if (n == 1 || t <= times[0]) {
@@ -461,7 +356,8 @@ final class SkycImporter {
 			this.trajectory.evaluate(this.segment, t, out);
 		}
 
-		int color(double t) {
+		@Override
+		public int color(double t) {
 			float[] times = this.lights.times();
 			int[] colors = this.lights.colors();
 			// Last key at or before t (the later of two keys at the same time, which is the new color).
@@ -473,11 +369,7 @@ final class SkycImporter {
 				return colors[i];
 			}
 			double f = (t - times[i]) / (times[i + 1] - times[i]);
-			int a = colors[i], b = colors[i + 1];
-			int r = (int) Math.round((a >> 16 & 0xFF) + ((b >> 16 & 0xFF) - (a >> 16 & 0xFF)) * f);
-			int g = (int) Math.round((a >> 8 & 0xFF) + ((b >> 8 & 0xFF) - (a >> 8 & 0xFF)) * f);
-			int bl = (int) Math.round((a & 0xFF) + ((b & 0xFF) - (a & 0xFF)) * f);
-			return r << 16 | g << 8 | bl;
+			return Track.blend(colors[i], colors[i + 1], f);
 		}
 	}
 }
