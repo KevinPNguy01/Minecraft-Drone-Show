@@ -12,6 +12,8 @@ import java.util.stream.Stream;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerConnection;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 
 /**
@@ -45,9 +47,65 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 		{"yanbian_2024", -1, -27, YANBIAN_MOMENTS},
 	};
 
+	private static void checkSame(DroneShow sent, DroneShow got) {
+		double[] a = new double[3], b = new double[3];
+		for (int d = 0; d < sent.droneCount(); d += 7) {
+			double t = sent.durationSeconds() * 0.4;
+			sent.position(d, t, a);
+			got.position(d, t, b);
+			if (sent == got || got.droneCount() != sent.droneCount() || Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) > 0.01
+				|| sent.color(d, t) != got.color(d, t)) {
+				throw new AssertionError("a player got a different show");
+			}
+		}
+	}
+
+	/** Shows arrive over the network, players without permission can't run them, and leaving and coming back works. */
+	private static void onDedicatedServer(ClientGameTestContext context) {
+		try (TestDedicatedServerContext server = context.worldBuilder().createServer()) {
+			for (String show : new String[] {"ugcs_50_drones", "yanbian_2024"}) {
+				try (TestDedicatedServerConnection connection = server.connect()) {
+					connection.waitForChunksDownload();
+					if (show.equals("ugcs_50_drones")) {
+						context.runOnClient(mc -> mc.player.connection.sendCommand("droneshow play " + show));
+						context.waitTicks(40);
+						if (!ShowPlayer.active().isEmpty() || DroneShowMod.LIBRARY.loaded(show) != null) {
+							throw new AssertionError("a player without permission started a show");
+						}
+					}
+					server.runCommand("execute as @p at @p run droneshow play " + show);
+					context.waitFor(mc -> ClientShows.active().size() == 1 && ClientShows.active().iterator().next().show() != null, 1200);
+					DroneShow here = DroneShowMod.LIBRARY.loaded(show).show();
+					DroneShow there = context.computeOnClient(mc -> ClientShows.active().iterator().next().show());
+					checkSame(here, there);
+					context.waitTicks(60);
+					double time = context.computeOnClient(mc -> ClientShows.active().iterator().next().seconds(0));
+					DroneShowMod.LOGGER.info("[test] dedicated server: {} drones arrived as {} bytes, at {} s (server {} s)", there.droneCount(),
+						DroneShowMod.LIBRARY.loaded(show).bytes().length, time, ShowPlayer.active().getFirst().seconds());
+					if (Math.abs(time - ShowPlayer.active().getFirst().seconds()) > 0.5) {
+						throw new AssertionError("a player on a server isn't in step with it");
+					}
+				}
+				context.waitTicks(20);
+				if (context.computeOnClient(mc -> !ClientShows.active().isEmpty())) {
+					throw new AssertionError("a show is still there after leaving the server");
+				}
+				server.runCommand("droneshow stop");
+			}
+		}
+	}
+
 	@Override
 	public void runTest(ClientGameTestContext context) {
+		FormatChecks.run();
+		if (ONLY.equals(java.util.Set.of("formats"))) {
+			return;
+		}
 		copyShows();
+		// A dedicated server needs Minecraft's EULA accepted, which is for whoever runs the test to decide.
+		if (System.getenv("DRONESHOW_TEST_SERVER") != null) {
+			onDedicatedServer(context);
+		}
 		context.getInput().resizeWindow(1280, 720);
 		try (TestSingleplayerContext sp = context.worldBuilder().create()) {
 			var server = sp.getServer();
@@ -56,6 +114,17 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 			DroneShowMod.LOGGER.info("[test] client render distance {} chunks", renderDistance);
 			server.runCommand("gamemode creative @a");
 			server.runCommand("weather clear");
+
+			// The biggest show, through the same packets and decoder as on a server.
+			ClientShows.sharing = false;
+			server.runCommand("execute as @p at @p run droneshow play yanbian_2024");
+			context.waitFor(mc -> ClientShows.active().size() == 1 && ClientShows.active().iterator().next().show() != null, 1200);
+			DroneShow sent = DroneShowMod.LIBRARY.loaded("yanbian_2024").show();
+			DroneShow got = context.computeOnClient(mc -> ClientShows.active().iterator().next().show());
+			checkSame(sent, got);
+			DroneShowMod.LOGGER.info("[test] network: {} drones arrived as {} bytes", got.droneCount(), DroneShowMod.LIBRARY.loaded("yanbian_2024").bytes().length);
+			server.runCommand("droneshow stop");
+			ClientShows.sharing = true;
 
 			// Close-up of the drone model in daylight, then lit at night mid-show.
 			server.runCommand("time set noon");
@@ -85,11 +154,19 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 					continue;
 				}
 				server.runCommand("tp @a 0 ~ 0 180 " + entry[2]);
-				server.runCommand("execute as @p at @p run droneshow play " + show + (distance > 0 ? " " + distance : ""));
-				int active = server.computeOnServer(s -> ShowPlayer.active().size());
-				if (active != 1) {
-					throw new AssertionError("show " + show + " did not start");
+				if (show.equals("yanbian_2024")) {
+					// Stopping while a show loads cancels it.
+					server.runCommand("execute as @p at @p run droneshow play yanbian_2024");
+					server.runCommand("droneshow stop");
+					context.waitFor(mc -> DroneShowMod.LIBRARY.loaded("yanbian_2024") != null, 1200);
+					context.waitTicks(20);
+					if (!server.computeOnServer(s -> ShowPlayer.active().isEmpty())) {
+						throw new AssertionError("a stopped show started when it had loaded");
+					}
+					server.runCommand("droneshow reload");
 				}
+				server.runCommand("execute as @p at @p run droneshow play " + show + (distance > 0 ? " " + distance : ""));
+				context.waitFor(mc -> ShowPlayer.active().size() == 1, 1200); // it loads while the game goes on
 				waitForShowData(context);
 				if (show.equals("yanbian_2024")) {
 					playbackButtons(context, server);
@@ -230,7 +307,7 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 	private static void waitForShowData(ClientGameTestContext context) {
 		// Big shows (thousands of drones) take a few seconds to arrive and parse; until the new show's state
 		// arrives (it queues behind the file), the client may still list the previous show.
-		context.waitFor(mc -> ClientShows.active().size() == 1
+		context.waitFor(mc -> ShowPlayer.active().size() == 1 && ClientShows.active().size() == 1
 			&& ClientShows.active().stream().allMatch(c -> c.show() != null && c.transform() != null
 			&& c.show().durationSeconds() == ShowPlayer.active().getFirst().show().durationSeconds()
 			&& c.show().droneCount() == ShowPlayer.active().getFirst().show().droneCount()), 1200);
@@ -248,7 +325,7 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 		server.runCommand(String.format("execute as @p at @p run tp @s ~ ~ ~ facing %.2f %.2f %.2f", p[0], p[1], p[2]));
 	}
 
-	/** Copies ../shows/converted/*.dshow and *.skyc (repository) into this test client's droneshows folder. */
+	/** Copies the shows in ../shows/converted (repository) into this test client's droneshows folder. */
 	private static void copyShows() {
 		Path dir = Path.of("").toAbsolutePath();
 		while (dir != null && !Files.isDirectory(dir.resolve("shows/converted"))) {
@@ -259,7 +336,7 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 		}
 		try (Stream<Path> files = Files.list(dir.resolve("shows/converted"))) {
 			Files.createDirectories(DroneShowMod.LIBRARY.folder());
-			for (Path f : files.filter(p -> p.toString().endsWith(".dshow") || p.toString().endsWith(".skyc")).toList()) {
+			for (Path f : files.filter(p -> p.toString().matches(".*\\.(dshow|skyc|vviz|csv|zip|blend|fbx|glb|gltf|options\\.json)")).toList()) {
 				Files.copy(f, DroneShowMod.LIBRARY.folder().resolve(f.getFileName()), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
 			}
 		} catch (IOException e) {
