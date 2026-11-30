@@ -3,6 +3,12 @@ mod/.gradle/
 mod/build/
 mod/run/
 mod/out/
+
+# Built for release
+release/*.jar
+release/*.zip
+release/*.dshow
+release/images/
 .idea/
 *.iml
 .vscode/
@@ -11,4 +17,11 @@ mod/out/
 shows/source/
 shows/converted/*.dshow
 shows/converted/*.skyc
+shows/converted/*.vviz
+shows/converted/*.csv
+shows/converted/*.zip
+shows/converted/*.blend
+shows/converted/*.fbx
+shows/converted/*.gl*
+shows/converted/*.options.json
 __pycache__/

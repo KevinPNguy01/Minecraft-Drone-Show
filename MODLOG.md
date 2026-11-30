@@ -80,6 +80,36 @@ Results: 20 drones 104 s (0.19 MB), 49 drones 250 s (1.4 MB), Christmas 49 drone
 11. Text under ~40 drones tall can't be sampled like a picture: blue-noise points at 1-block spacing fill the gaps between strokes. Use dot-matrix text.
 12. A formation tilted with its top away from the audience is foreshortened from the ground; tilt toward the audience or not at all.
 
+## Formats (v4)
+- `ShowImporter` takes a zip and finds what's in it: a .skyc or zipped CSVs already are one; `ShowLibrary.pack` zips everything else (a .vviz or .csv, a folder, any show with an options file). That zip is also what clients receive, so they need no options file. In single player the client takes the server's loaded show instead of reading it again.
+- Every importer makes `Track`s; `TrackSampler` samples them at shared times and drops keys a straight line reproduces.
+- Sources: VVIZ from docs.verge.aero (Finale 3D's description contradicts it on `frames`, hence the `color_frames` option; no real VVIZ file was available to test). Skybrush CSV from Skybrush's own reader and real exports. NED columns from alireza787b/mavsdk_drone_show, whose `px, py, pz` are Skybrush's `x, -y, -z`. Vimdrones raw data from docs.vimdrones.com. clever-show from its add-on's docs (10 frames/s); its sample CSVs match its sample .blend files.
+- `/droneshow play` loads in the background; `stop` cancels it.
+- `FormatChecks` (in the client gametest; `DRONESHOW_TEST_ONLY=formats` runs only it) writes one show in every format and compares positions and colors, and checks the error messages.
+
+## Blender, FBX and glTF (v5)
+- `BlendFile` (blocks and DNA, old and 5.0 headers), `BlendCurve` (F-curves) and `BlendImporter` read .blend files without Blender; `Zstd` unpacks what Blender 3.0+ compresses. Blender 5.2 is the reference: random scenes (every interpolation, rotation mode, parents, constraints) compared object by object at fractional frames, and the UgCS and clever-show samples.
+- Never silently wrong: an object with anything the reader doesn't compute gets a `problem`, counts as moving, and the show is refused if it's a drone. UgCS's Christmas show is one (drones follow the vertices of a rigged mesh).
+- `BlenderConverter` (`/droneshow convert`) runs an installed Blender with the converter script that's in the jar.
+- 3D files are read only on the server, and sent as .dshow: they can be huge, and hold more than the flight. The readers aren't reachable from the network.
+- VVIZ: Drotek's, knowaveragejoe's and fxkontrol's exporters all write `frames` as a delta, with none on the first color; Verge's page says held. Hence the detection.
+- A real MAVSDK show saved as both Skybrush CSV and MAVSDK CSV (alireza787b/mavsdk_drone_show, noncommercial license, not in this repository) loads the same from both.
+
+## Gotchas (formats)
+13. Blender's FBX exporter saves every object's action as a take of every object, and the importer gives all objects the first take; glTF imports only start the first animation. `use_own_animations` sorts both out.
+14. Skybrush .blend files keep drone colors in `object.color` (through an Object Info node), not in the material.
+
+15. `Process.onExit()` overflows the stack of Java's process reaper thread inside Minecraft, and then never completes. Use `waitFor`.
+16. Blender ignores a muted channel group in layered actions (4.4+), though older versions honor it.
+17. Pointers in a .blend are only unique within the data-block they belong to, not in the whole file.
+
 ## Next ideas
-- Import Skybrush `.skyc` directly and Skybrush/Blender CSV exports.
-- Music sync (play a sound file with the show).
+- A real VVIZ file to test with.
+- An in-game file picker or drag and drop.
+
+## Release 1.0.0
+- `release/` holds what to upload: the jar, the example show, the PlanetMinecraft and YouTube texts (tracked), screenshots (not tracked).
+- Servers send every show in `ShowCodec`'s format; players' games read nothing else from a server. An adversarial review found that the importers could be made to hang or eat memory, so they only run where the files are.
+- The jar was tested in a production game (Loom's `ClientProductionRunTask` with the gametest jar): `docs/DEVELOPMENT.md` has the usual test commands.
+- Tested on a dedicated server (in the same process as the client, as Fabric's client gametests do it).
+- Not tested: real VVIZ files, FBX and glTF from programs other than Blender, shader packs, macOS and Linux, Blender files saved by versions other than 2.79, 2.82 and 5.2.

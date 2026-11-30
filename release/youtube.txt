@@ -1,0 +1,10 @@
+I made a mod that lets you play real drone light shows in Minecraft. Drop in the same files that drone show companies use, and every drone flies its actual path in your world.
+
+Download:
+[link]
+
+Key Features:
+Play real drone show files (Skybrush, VVIZ, CSV, Blender, and more)
+Thousands of drones at once
+Music discs that play in sync with the show
+Multiplayer

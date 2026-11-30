@@ -3,8 +3,11 @@
 	"id": "droneshow",
 	"version": "${version}",
 	"name": "Drone Show",
-	"description": "Import and play real drone light shows in Minecraft.",
-	"authors": ["Kevin"],
+	"description": "Import real drone light shows into Minecraft, and watch them in your world.",
+	"authors": ["KNKevin"],
+	"contact": {
+		"homepage": "https://www.planetminecraft.com/member/knkevin/"
+	},
 	"license": "MIT",
 	"icon": "assets/droneshow/icon.png",
 	"environment": "*",
@@ -17,6 +20,6 @@
 		"fabricloader": ">=0.19.5",
 		"minecraft": "~26.3",
 		"java": ">=25",
-		"fabric-api": "*"
+		"fabric-api": ">=0.162.0"
 	}
 }
