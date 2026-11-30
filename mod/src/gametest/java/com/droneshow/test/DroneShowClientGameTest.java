@@ -93,6 +93,7 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 				waitForShowData(context);
 				if (show.equals("yanbian_2024")) {
 					playbackButtons(context, server);
+					gameMenu(context, server);
 				}
 				for (int t : (int[]) entry[3]) {
 					server.runCommand("droneshow seek " + t);
@@ -188,6 +189,35 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 		}
 		if (showAfter - showBefore < 4.5 || !skipped.equals("playing") || Math.abs(songAt - (showAfter + 1.5)) > 0.5) {
 			throw new AssertionError("skipping didn't carry the music along");
+		}
+	}
+
+	/** Opening the game menu in singleplayer freezes the show, and closing it carries on from the same moment. */
+	private static void gameMenu(ClientGameTestContext context, TestServerContext server) {
+		server.runCommand("droneshow seek 60");
+		context.waitTicks(20);
+		context.setScreen(() -> new net.minecraft.client.gui.screens.PauseScreen(true));
+		context.waitTicks(5);
+		boolean paused = context.computeOnClient(mc -> mc.isPaused());
+		double before = context.computeOnClient(mc -> ClientShows.active().iterator().next().seconds(0));
+		double serverBefore = ShowPlayer.active().getFirst().seconds();
+		context.waitTicks(100);
+		double after = context.computeOnClient(mc -> ClientShows.active().iterator().next().seconds(0));
+		double serverAfter = ShowPlayer.active().getFirst().seconds();
+		context.setScreen(() -> null);
+		context.waitTicks(2);
+		// Whether it jumps when the server's next time update arrives, at most five seconds later.
+		double last = context.computeOnClient(mc -> ClientShows.active().iterator().next().seconds(0)), back = 0;
+		for (int i = 0; i < 110; i++) {
+			context.waitTick();
+			double now = context.computeOnClient(mc -> ClientShows.active().iterator().next().seconds(0));
+			back = Math.max(back, last - now);
+			last = now;
+		}
+		DroneShowMod.LOGGER.info("[test] game menu: paused {}, client {} -> {}, server {} -> {}, then at {}, furthest back {}",
+			paused, before, after, serverBefore, serverAfter, last, back);
+		if (!paused || after != before || back > 0.5 || last - after < 4) {
+			throw new AssertionError("the game menu didn't pause and resume the show cleanly");
 		}
 	}
 

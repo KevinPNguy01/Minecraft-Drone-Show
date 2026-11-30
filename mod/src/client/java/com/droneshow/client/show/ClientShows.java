@@ -62,7 +62,13 @@ public final class ClientShows {
 				}
 			}
 		});
-		ClientTickEvents.END_CLIENT_TICK.register(client -> ACTIVE.values().forEach(ClientShow::tick));
+		ClientTickEvents.END_CLIENT_TICK.register(client -> {
+			// The client keeps ticking while the game menu pauses a singleplayer world, but the server, which keeps
+			// the show's time, doesn't. Showing ahead would make the drones jump back when the game resumes.
+			if (!client.isPaused()) {
+				ACTIVE.values().forEach(ClientShow::tick);
+			}
+		});
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
 			ACTIVE.values().forEach(ClientShow::stopMusic);
 			ACTIVE.clear();
