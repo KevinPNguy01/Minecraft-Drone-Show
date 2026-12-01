@@ -485,6 +485,94 @@ class Timeline:
         self.key(duration, targets[perm], np.asarray(colors)[perm])
         return perm
 
+    def spread_landings(self, spacing=2.0, low=0.75, shortest=2.0, speed=14.0, reach=110.0):
+        """Gives every drone that comes down dark during the show a landing spot of its own: drones that flew one
+        above or behind the other would land on the same one. They head for it on the way down, and back to where
+        they're needed as they take off, only while they're dark. Returns how many landings were moved."""
+        times = np.array(self.times)
+        P = np.stack(self.keys_pos, axis=1)  # n x K x 3
+        C = np.stack(self.keys_col, axis=1)
+        dark = np.maximum(np.maximum(C >> 16 & 255, C >> 8 & 255), C & 255) <= 10
+        last = len(times) - 1
+
+        def runs(mask):
+            edges = np.flatnonzero(np.diff(np.concatenate([[0], mask.astype(np.int8), [0]])))
+            return zip(edges[::2].tolist(), (edges[1::2] - 1).tolist())
+
+        stays, taken = [], []  # landings: drone, first and last key on the ground, first and last key it may move in
+        for d in range(self.n):
+            for d0, d1 in runs(dark[d]):
+                rests = [(a, b) for a, b in runs(P[d, d0:d1 + 1, 1] < low) if times[d0 + b] - times[d0 + a] >= shortest]
+                for i, (a, b) in enumerate(rests):
+                    a, b = d0 + a, d0 + b
+                    if a == 0:  # still where it took off from
+                        taken.append((P[d, a, 0], P[d, a, 2], 0.0, times[b]))
+                        continue
+                    # Two landings in a row share the flight between them.
+                    first = d0 if i == 0 else (d0 + rests[i - 1][1] + a + 1) // 2
+                    final = d1 if i == len(rests) - 1 else (b + d0 + rests[i + 1][0]) // 2
+                    first = max(first, int(np.searchsorted(times, times[a] - 5.0)))
+                    if final < last:
+                        final = min(final, int(np.searchsorted(times, times[b] + 3.0)))
+                    stays.append((d, a, b, first, final))
+        stays.sort(key=lambda s: times[s[1]])
+        line = np.arange(-reach, reach + 0.1, spacing)
+        spots = np.stack(np.meshgrid(line, line[line <= 100]), axis=-1).reshape(-1, 2)
+        moved, i = 0, 0
+        while i < len(stays):
+            j = i
+            while j < len(stays) and times[stays[j][1]] < times[stays[i][1]] + 1.0:
+                j += 1
+            batch, i = stays[i:j], j
+            t0, t1 = min(times[s[3]] for s in batch), max(times[s[4]] for s in batch)
+            busy = np.array([(x, z) for x, z, a, b in taken if a < t1 and b > t0]).reshape(-1, 2)
+            free = np.ones(len(spots), dtype=bool)
+            for k in range(0, len(busy), 256):
+                free &= (((spots[:, None, :] - busy[None, k:k + 256, :]) ** 2).sum(axis=2) > (spacing * 0.8) ** 2).all(axis=1)
+            open_ = spots[free]
+            # Between where it comes down and where it's needed next.
+            want = np.array([(P[d, a, [0, 2]] + P[d, b, [0, 2]]) / 2 for d, a, b, _, _ in batch])
+            pick = np.full(len(batch), -1)
+            cost = ((want[:, None, :] - open_[None, :, :]) ** 2).sum(axis=2).astype(np.float32)
+            while (pick < 0).any():
+                todo = np.flatnonzero(pick < 0)
+                near = cost[todo].argmin(axis=1)
+                order = np.argsort(cost[todo, near])
+                _, firsts = np.unique(near[order], return_index=True)
+                pick[todo[order[firsts]]] = near[order[firsts]]
+                cost[:, near[order[firsts]]] = np.inf
+            chosen = open_[pick]
+            chosen = chosen[assign(np.column_stack([want, np.zeros(len(want))]), np.column_stack([chosen, np.zeros(len(want))]))]
+            for (d, a, b, first, final), spot in zip(batch, chosen):
+                there = np.linalg.norm(P[d, a, [0, 2]] - spot) * 1.5 / speed
+                back = np.linalg.norm(P[d, b, [0, 2]] - spot) * 1.5 / speed
+                begin, stop = times[first], times[final]
+                down = max(times[a], begin + there)
+                up = np.inf if final == last else min(times[b], stop - back)
+                if down > up:  # in a hurry: no time to stay
+                    share = max(there, 0.1) / max(there + back, 0.2)
+                    down = up = begin + (stop - begin) * share
+                    if stop - begin < 0.15 * (there + back):
+                        taken.append((P[d, a, 0], P[d, a, 2], times[a], times[b]))
+                        continue
+                begin = max(begin, down - max(there, 1.5)) if down > begin else begin
+                t = times[first:final + 1]
+                w = np.clip((t - begin) / max(down - begin, 1e-6), 0, 1)
+                if np.isfinite(up):
+                    leave = min(stop, up + max(back, 1.5))
+                    w = np.minimum(w, np.clip((leave - t) / max(leave - up, 1e-6), 0, 1))
+                w = (w * w * (3 - 2 * w))[:, None]
+                path = P[d, first:final + 1]
+                hop = min(4.0, 0.2 * min(there, back) * speed / 1.5)
+                new = path * (1 - w) + np.array([spot[0], 0.0, spot[1]]) * w
+                new[:, 1] += (4 * w * (1 - w))[:, 0] * hop
+                P[d, first:final + 1] = new
+                taken.append((spot[0], spot[1], down, up))
+                moved += 1
+        for k in range(len(times)):
+            self.keys_pos[k] = P[:, k].copy()
+        return moved
+
     def write(self, path, name, credit, view_distance=None, music=None, center=None):
         times = [round(t, 3) for t in self.times]
         P = np.stack(self.keys_pos, axis=1)  # n x K x 3

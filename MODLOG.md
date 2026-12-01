@@ -114,6 +114,10 @@ Results: 20 drones 104 s (0.19 MB), 49 drones 250 s (1.4 MB), Christmas 49 drone
 - The buzzing volume is kept by the player's game (`config/droneshow-buzz.json`). `/droneshow buzz` is a server command that sends it there, because a client command with the same root would hide the server's `/droneshow`.
 - Playback controls (bar and buttons) are off until a player runs `/droneshow controls`; who has them on is in the server's `config/droneshow-controls.json` ("singleplayer" for the owner of a world, whose UUID changes in the dev client).
 
+## Landings and halos
+  - `Timeline.spread_landings` (dronegen.py) gives every dark landing a spot of its own, 2 blocks apart, after the whole show is computed. It only moves drones while they're dark.
+  - Halos are 1.1x what they were, all limits included (1.54 blocks, 0.0495 per block, 1.1x the spacing, 13.2 blocks): tried in the dev client at 1.3 and 1.1.
+  
 ## Release 1.0.0
 - `release/` holds what to upload: the jar, the example show, the PlanetMinecraft and YouTube texts (tracked), screenshots (not tracked).
 - Servers send every show in `ShowCodec`'s format; players' games read nothing else from a server. An adversarial review found that the importers could be made to hang or eat memory, so they only run where the files are.
