@@ -160,7 +160,7 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 
 	private static void check(boolean right, String what) {
 		if (!right) {
-			throw new AssertionError("buzzing: " + what);
+			throw new AssertionError(what);
 		}
 	}
 
@@ -355,9 +355,15 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 	private static void transparency(ClientGameTestContext context, TestServerContext server) {
 		server.runCommand("time set midnight");
 		server.runCommand("gamemode spectator @a");
+		server.runCommand("tp @a 0 -60 0 180 0");
+		context.waitTicks(60);
 		// A lake three blocks deep behind the show, seen from above.
 		for (int x = -60; x < 60; x += 40) {
 			server.runCommand(String.format("fill %d -63 -40 %d -61 60 water", x, x + 39));
+		}
+		for (int x : new int[] {-60, 0, 59}) {
+			check(server.computeOnServer(s -> s.overworld().getBlockState(new net.minecraft.core.BlockPos(x, -61, 0)).is(net.minecraft.world.level.block.Blocks.WATER)),
+				"there's no lake to test with");
 		}
 		for (String mode : new String[] {"classic", "improved"}) {
 			context.runOnClient(mc -> mc.options.improvedTransparency().set(mode.equals("improved")));
