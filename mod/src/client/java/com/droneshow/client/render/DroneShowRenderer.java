@@ -32,12 +32,12 @@ public final class DroneShowRenderer {
 	/** Beyond this distance a drone is just its light: the body would be a pixel or less. */
 	private static final double MODEL_DISTANCE = 64.0;
 	/** Width of the glow halo around a lit LED up close, in blocks. */
-	private static final float GLOW_SIZE = 1.4F;
+	private static final float GLOW_SIZE = 1.54F;
 	/** Halo width per block of distance from the camera, so the halo keeps a steady size on screen. */
-	private static final float GLOW_PER_BLOCK = 0.045F;
-	private static final float MAX_GLOW_SIZE = 12.0F;
+	private static final float GLOW_PER_BLOCK = 0.0495F;
+	private static final float MAX_GLOW_SIZE = 13.2F;
 	/** Halos grow at most this many times the show's typical drone spacing, so dense images stay crisp. */
-	private static final float GLOW_PER_SPACING = 1.0F;
+	private static final float GLOW_PER_SPACING = 1.1F;
 	private static final int UNLIT_LED = 0xFF2A2A2A;
 
 	private static @Nullable DroneModel model;
