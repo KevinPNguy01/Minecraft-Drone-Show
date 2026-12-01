@@ -203,7 +203,7 @@ public final class ClientShows {
 		}
 
 		/** How high the show's lowest point is in the world. Only once the data is here. */
-		double groundY() {
+		public double groundY() {
 			DroneShow show = this.show();
 			if (Double.isNaN(this.groundY) && show != null) {
 				this.groundY = this.state.y() + show.bounds()[1] * this.state.scale();

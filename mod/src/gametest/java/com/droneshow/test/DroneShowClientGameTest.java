@@ -1,6 +1,7 @@
 package com.droneshow.test;
 
 import com.droneshow.DroneShowMod;
+import com.droneshow.client.render.DroneShowRenderer;
 import com.droneshow.client.show.ClientShows;
 import com.droneshow.client.show.DroneBuzz;
 import com.droneshow.command.Controls;
@@ -268,6 +269,7 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 				waitForShowData(context);
 				controls(context, server);
 				buzzing(context, server);
+				propellers(context, server);
 			}
 
 			if (ONLY.isEmpty() || ONLY.contains("transparency")) {
@@ -382,6 +384,91 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 		server.runCommand("tp @a " + where);
 		context.waitTicks(40);
 		context.takeScreenshot(name);
+	}
+
+	/** Propellers stand still on the ground and in a paused show, speed up before takeoff and slow down after landing. */
+	private static void propellers(ClientGameTestContext context, TestServerContext server) {
+		server.runCommand("tp @a 0 -60 0 180 0");
+		if (!DroneShowMod.LIBRARY.list().contains("model_test")) {
+			return;
+		}
+		server.runCommand("gamemode spectator @a");
+		server.runCommand("execute as @p at @p run droneshow play model_test 60"); // it stands still for a while first
+		context.waitFor(mc -> ShowPlayer.active().size() == 1, 1200);
+		waitForShowData(context);
+		server.runCommand("droneshow pause");
+		server.runCommand("droneshow seek 0");
+		context.waitTicks(10);
+		lookAtADrone(context, server, 3, 1);
+		context.waitTicks(20);
+		float[] a = propeller(context), b;
+		context.waitTicks(10);
+		b = propeller(context);
+		check(a[0] == 0 && a[1] == b[1], "propellers turn before takeoff");
+		server.runCommand("droneshow resume");
+		double last = 0, partly = 0, up = 0;
+		for (int i = 0; i < 400 && up == 0; i++) {
+			context.waitTick();
+			float[] p = propeller(context);
+			check(p[0] >= last, "propellers slow down during takeoff");
+			last = p[0];
+			partly += p[0] > 0.05 && p[0] < 0.95 ? 1 : 0;
+			up = p[0] == 1 ? p[2] : 0;
+		}
+		DroneShowMod.LOGGER.info("[test] propellers: at full speed {} s into the show, {} ticks in between", up, partly);
+		check(up > 0 && partly >= 5, "propellers don't speed up gradually");
+		a = propeller(context);
+		context.waitTicks(3);
+		b = propeller(context);
+		check(a[1] != b[1], "propellers don't turn in flight");
+		server.runCommand("droneshow pause");
+		context.waitTicks(20);
+		a = propeller(context);
+		context.waitTicks(10);
+		b = propeller(context);
+		check(a[1] == b[1], "propellers turn in a paused show");
+		// To just before it lands, and on.
+		double end = context.computeOnClient(mc -> {
+			var c = ClientShows.active().iterator().next();
+			double[] now = new double[3], then = new double[3];
+			c.transform().worldPosition(c.show(), 0, c.show().durationSeconds(), then);
+			for (double t = c.show().durationSeconds(); t > 0; t -= 0.1) {
+				c.transform().worldPosition(c.show(), 0, t, now);
+				if (now[1] > then[1] + 0.5) {
+					return t;
+				}
+			}
+			return 0.0;
+		});
+		server.runCommand("droneshow resume");
+		server.runCommand("droneshow seek " + (end - 3));
+		context.waitTicks(8);
+		lookAtADrone(context, server, 5, 1);
+		context.waitTicks(8);
+		a = propeller(context);
+		check(a[0] == 1, "propellers don't turn while landing");
+		partly = 0;
+		for (int i = 0; i < 300 && propeller(context)[0] > 0; i++) {
+			context.waitTick();
+			float p = propeller(context)[0];
+			partly += p > 0.05 && p < 0.95 ? 1 : 0;
+		}
+		b = propeller(context);
+		DroneShowMod.LOGGER.info("[test] propellers: half a block up at {} s, still at {} s of {}, {} ticks in between", end, b[2],
+			context.computeOnClient(mc -> ClientShows.active().iterator().next().show().durationSeconds()), partly);
+		check(b[0] == 0 && partly >= 5, "propellers don't slow down after landing");
+		server.runCommand("droneshow stop");
+		server.runCommand("gamemode creative @a");
+		context.waitTicks(5);
+	}
+
+	/** Drone 0's propellers: how fast they turn, how far they have turned, and the show's time. */
+	private static float[] propeller(ClientGameTestContext context) {
+		return context.computeOnClient(mc -> {
+			var c = ClientShows.active().iterator().next();
+			float[] p = DroneShowRenderer.propellers(c)[0];
+			return new float[] {p[0], p[1], (float) c.seconds(0)};
+		});
 	}
 
 	private static boolean contains(int[] values, int value) {

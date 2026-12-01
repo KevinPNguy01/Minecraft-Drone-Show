@@ -19,7 +19,15 @@ import net.minecraft.resources.Identifier;
 /** Render types for show drones. */
 public final class DroneRenderTypes {
 	public static final Identifier DRONE_TEXTURE = DroneShowMod.id("textures/entity/drone/drone.png");
-	public static final RenderType LED = RenderTypes.entityCutout(DroneShowMod.id("textures/entity/drone/led.png"));
+	private static final Identifier LED_TEXTURE = DroneShowMod.id("textures/entity/drone/led.png");
+	public static final RenderType LED = RenderTypes.entityCutout(LED_TEXTURE);
+	/**
+	 * For drones far away. They lose one pixel after another, the lower the color's alpha, instead of being blended:
+	 * that needs no sorting, and works in front of and behind water.
+	 */
+	private static final Identifier FADE_MASK = DroneShowMod.id("textures/entity/drone/fade.png");
+	public static final RenderType FADING_DRONE = RenderTypes.entityCutoutDissolve(DRONE_TEXTURE, FADE_MASK);
+	public static final RenderType FADING_LED = RenderTypes.entityCutoutDissolve(LED_TEXTURE, FADE_MASK);
 
 	/**
 	 * LED glow: additive, unlit and, unlike entity render types, free of distance fog, so drones far beyond the

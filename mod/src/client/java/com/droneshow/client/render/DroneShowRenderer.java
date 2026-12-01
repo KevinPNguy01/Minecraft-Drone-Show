@@ -1,6 +1,7 @@
 package com.droneshow.client.render;
 
 import com.droneshow.client.show.ClientShows;
+import com.droneshow.client.show.Motors;
 import com.droneshow.show.DroneShow;
 import com.droneshow.show.ShowTransform;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -22,7 +23,9 @@ import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.LightCoordsUtil;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3f;
 import org.jspecify.annotations.Nullable;
@@ -33,8 +36,14 @@ import org.jspecify.annotations.Nullable;
  */
 public final class DroneShowRenderer {
 	private static final float MODEL_SCALE = 0.8F;
-	/** Beyond this distance a drone is just its light: the body would be a pixel or less. */
-	private static final double MODEL_DISTANCE = 64.0;
+	/**
+	 * Drones fade out from the first of these distances to the second, where only their light is left. Much farther
+	 * would cost too much: thousands of drones can be that close.
+	 */
+	private static final double FADE_DISTANCE = 44.0;
+	private static final double MODEL_DISTANCE = 72.0;
+	/** Half the size of a box that a drone fits in. */
+	private static final double MODEL_RADIUS = 0.7;
 	/** Width of the glow halo around a lit LED up close, in blocks. */
 	private static final float GLOW_SIZE = 1.54F;
 	/** Halo width per block of distance from the camera, so the halo keeps a steady size on screen. */
@@ -78,7 +87,6 @@ public final class DroneShowRenderer {
 		Vector3f right = camera.orientation.transform(new Vector3f(1.0F, 0.0F, 0.0F));
 		Vector3f up = camera.orientation.transform(new Vector3f(0.0F, 1.0F, 0.0F));
 		float partialTick = context.levelState().worldPartialTicks;
-		float age = level.getGameTime() + partialTick;
 		PoseStack poseStack = context.poseStack();
 		SubmitNodeCollector collector = context.submitNodeCollector();
 		// Improved Transparency sorts out by itself what's in front of what.
@@ -86,7 +94,7 @@ public final class DroneShowRenderer {
 		if (inOrder) {
 			SEE_THROUGH.update(level, cam);
 		}
-		double[] pos = new double[3];
+		double[] pos = new double[3], next = new double[3];
 		BlockPos.MutableBlockPos blockPos = new BlockPos.MutableBlockPos();
 
 		for (ClientShows.ClientShow active : ClientShows.active()) {
@@ -99,6 +107,9 @@ public final class DroneShowRenderer {
 			double seconds = active.seconds(partialTick);
 			int segment = show.segment(seconds);
 			double fraction = show.fraction(segment, seconds);
+			int segmentAhead = show.segment(seconds + Motors.AHEAD_SECONDS);
+			double fractionAhead = show.fraction(segmentAhead, seconds + Motors.AHEAD_SECONDS);
+			double ground = Motors.ground(active, transform);
 			float yaw = transform.audienceYaw();
 			float maxGlow = Math.clamp(show.spacing() * (float) transform.scale() * GLOW_PER_SPACING, GLOW_SIZE, MAX_GLOW_SIZE);
 			// Halos are stored from both ends: those in front of water and such first, those behind it last.
@@ -112,16 +123,24 @@ public final class DroneShowRenderer {
 
 				if (distance < MODEL_DISTANCE) {
 					DroneRenderState state = buffers.states[d];
-					state.ageInTicks = age + d * 7;
+					state.turnPropellers(seconds, Motors.on(show, transform, d, pos, ground, segmentAhead, fractionAhead, next));
+				}
+				if (distance < MODEL_DISTANCE && camera.cullFrustum.isVisible(new AABB(pos[0] - MODEL_RADIUS, pos[1] - MODEL_RADIUS, pos[2] - MODEL_RADIUS,
+					pos[0] + MODEL_RADIUS, pos[1] + MODEL_RADIUS, pos[2] + MODEL_RADIUS))) {
+					DroneRenderState state = buffers.states[d];
 					blockPos.set(pos[0], pos[1], pos[2]);
 					int light = LightCoordsUtil.pack(level.getBrightness(LightLayer.BLOCK, blockPos), level.getBrightness(LightLayer.SKY, blockPos));
 					poseStack.pushPose();
 					poseStack.translate(dx, dy, dz);
 					poseStack.rotate(Axis.YP.rotationDegrees(yaw));
 					poseStack.scale(-MODEL_SCALE, -MODEL_SCALE, MODEL_SCALE);
-					collector.submitModel(model, state, poseStack, DroneRenderTypes.DRONE_TEXTURE, light, OverlayTexture.NO_OVERLAY, 0);
-					collector.submitModelPart(led, poseStack, DroneRenderTypes.LED,
-						lit ? LightCoordsUtil.FULL_BRIGHT : light, OverlayTexture.NO_OVERLAY, null, lit ? 0xFF000000 | color : UNLIT_LED);
+					int alpha = Math.min(255, (int) (256 * (MODEL_DISTANCE - distance) / (MODEL_DISTANCE - FADE_DISTANCE)));
+					boolean fading = alpha < 255;
+					int ledColor = alpha << 24 | (lit ? color : UNLIT_LED) & 0xFFFFFF;
+					collector.submitModel(model, state, poseStack, fading ? DroneRenderTypes.FADING_DRONE : model.renderType(DroneRenderTypes.DRONE_TEXTURE),
+						light, OverlayTexture.NO_OVERLAY, alpha << 24 | 0xFFFFFF, null, 0);
+					collector.submitModelPart(led, poseStack, fading ? DroneRenderTypes.FADING_LED : DroneRenderTypes.LED,
+						lit ? LightCoordsUtil.FULL_BRIGHT : light, OverlayTexture.NO_OVERLAY, null, ledColor);
 					poseStack.popPose();
 				}
 				if (lit) {
@@ -138,6 +157,16 @@ public final class DroneShowRenderer {
 			submitGlows(collector, SubmitRenderPhases.TRANSLUCENT_CUSTOM_GEOMETRY, poseStack, buffers, show.droneCount() - behind, behind, right, up);
 			submitGlows(collector, SubmitRenderPhases.AFTER_TERRAIN, poseStack, buffers, 0, glows, right, up);
 		}
+	}
+
+	/** How fast each drone's propellers turn (0 to 1) and how far they have turned, for tests. Only drones nearby are kept up to date. */
+	public static float[][] propellers(ClientShows.ClientShow active) {
+		Buffers buffers = BUFFERS.get(active);
+		float[][] out = new float[buffers.states.length][];
+		for (int d = 0; d < out.length; d++) {
+			out[d] = new float[] {buffers.states[d].propellerSpeed(), buffers.states[d].propellerAngle};
+		}
+		return out;
 	}
 
 	/** Some of a show's halos in one draw: a soft colored halo and a smaller, whiter core per lit drone. */
@@ -183,6 +212,7 @@ public final class DroneShowRenderer {
 			this.states = new DroneRenderState[drones];
 			for (int i = 0; i < drones; i++) {
 				this.states[i] = new DroneRenderState();
+				this.states[i].propellerAngle = i * 7 % Mth.TWO_PI;
 			}
 			this.glowPos = new float[drones * 3];
 			this.glowSize = new float[drones];

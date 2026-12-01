@@ -34,12 +34,6 @@ public final class DroneBuzz {
 	private static final double MAX_DISTANCE = 320;
 	/** Quieter than this is silence. */
 	private static final double SILENCE = 0.01;
-	/** How far ahead to look for how fast a drone flies, so motors start just before takeoff. */
-	private static final double AHEAD_SECONDS = 0.5;
-	/** Slower than this, in blocks a second, is standing still: on the ground, that's with the motors off. */
-	private static final double STILL = 0.2;
-	/** How high above the show's lowest point still counts as the ground, which isn't always even. */
-	private static final double GROUND = 2;
 
 	/** 0 to 100, and what it was before it was turned off. */
 	private static int volume = 100, lastVolume = 100;
@@ -134,10 +128,10 @@ public final class DroneBuzz {
 			if (show == null || transform == null || active.paused()) {
 				continue;
 			}
-			double seconds = active.seconds(0), later = seconds + AHEAD_SECONDS;
+			double seconds = active.seconds(0), later = seconds + Motors.AHEAD_SECONDS;
 			int i = show.segment(seconds), j = show.segment(later);
 			double f = show.fraction(i, seconds), g = show.fraction(j, later);
-			double ground = active.groundY() + GROUND * transform.scale();
+			double ground = Motors.ground(active, transform);
 			for (int d = 0; d < show.droneCount(); d++) {
 				transform.worldPosition(show, d, i, f, now);
 				double x = now[0] - ear.x, y = now[1] - ear.y, z = now[2] - ear.z;
@@ -146,9 +140,9 @@ public final class DroneBuzz {
 					continue;
 				}
 				transform.worldPosition(show, d, j, g, next);
-				double vx = (next[0] - now[0]) / AHEAD_SECONDS, vy = (next[1] - now[1]) / AHEAD_SECONDS, vz = (next[2] - now[2]) / AHEAD_SECONDS;
+				double vx = (next[0] - now[0]) / Motors.AHEAD_SECONDS, vy = (next[1] - now[1]) / Motors.AHEAD_SECONDS, vz = (next[2] - now[2]) / Motors.AHEAD_SECONDS;
 				double speed = Math.sqrt(vx * vx + vy * vy + vz * vz);
-				if (speed < STILL && now[1] < ground) {
+				if (!Motors.on(now[1], ground, speed)) {
 					continue;
 				}
 				double distance = Math.sqrt(squared);

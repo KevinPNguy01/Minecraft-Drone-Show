@@ -123,6 +123,13 @@ Results: 20 drones 104 s (0.19 MB), 49 drones 250 s (1.4 MB), Christmas 49 drone
 - With the Improved Transparency video setting the game crashed as soon as a drone lit up: every blended render type needs OIT pipelines there, and so a shader that includes `oit.glsl` (`shaders/core/drone_glow`).
 - Not fixed: without Improved Transparency, clouds behind halos still dim them, because clouds are drawn after `AFTER_TERRAIN`.
 
+## Propellers
+- Propellers used to turn all the time. Now they follow the buzzing's rule for when motors run (`Motors`): still on the ground and in a paused show, from half a second before takeoff, with 0.6 s to speed up or slow down. They turn with the show's time. Drones first seen, or seen again after a skip, are at their speed right away.
+
+## Fading drones
+- Bodies used to vanish at 64 blocks, about 20 pixels wide at 4K. They now fade from 44 to 72 blocks with Minecraft's dissolve (`entityCutoutDissolve`, mask `fade.png`): no blending, so no trouble with water or Improved Transparency. Out to 96 blocks halved the frame rate.
+- Bodies outside the view aren't drawn anymore (28 to 83 fps in the middle of 3,972 drones, 1080p).
+
 ## Release 1.0.0
 - `release/` holds what to upload: the jar, the example show, the PlanetMinecraft and YouTube texts (tracked), screenshots (not tracked).
 - Servers send every show in `ShowCodec`'s format; players' games read nothing else from a server. An adversarial review found that the importers could be made to hang or eat memory, so they only run where the files are.

@@ -60,7 +60,7 @@ public class DroneModel extends EntityModel<DroneRenderState> {
 		for (int i = 0; i < 4; i++) {
 			// Diagonal rotors spin the same way, neighbours the opposite way, like a real quadcopter.
 			float dir = (i == 0 || i == 3) ? 1.0F : -1.0F;
-			this.propellers[i].yRot = dir * state.ageInTicks * 1.7F + i;
+			this.propellers[i].yRot = dir * state.propellerAngle + i;
 		}
 	}
 }
