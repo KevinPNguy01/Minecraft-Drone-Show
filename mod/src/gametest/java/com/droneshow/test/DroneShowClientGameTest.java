@@ -270,6 +270,10 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 				buzzing(context, server);
 			}
 
+			if (ONLY.isEmpty() || ONLY.contains("transparency")) {
+				transparency(context, server);
+			}
+
 			// Close-up of the drone model in daylight, then lit at night mid-show.
 			server.runCommand("time set noon");
 			server.runCommand("tp @a 0 ~ 0 180 0");
@@ -343,6 +347,41 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 				context.waitTicks(5);
 			}
 		}
+	}
+
+	/** Halos in front of, behind and inside see-through things, with both kinds of transparency. */
+	private static void transparency(ClientGameTestContext context, TestServerContext server) {
+		server.runCommand("time set midnight");
+		server.runCommand("gamemode spectator @a");
+		// A lake three blocks deep behind the show, seen from above.
+		for (int x = -60; x < 60; x += 40) {
+			server.runCommand(String.format("fill %d -63 -40 %d -61 60 water", x, x + 39));
+		}
+		for (String mode : new String[] {"classic", "improved"}) {
+			context.runOnClient(mc -> mc.options.improvedTransparency().set(mode.equals("improved")));
+			context.waitTicks(40);
+			server.runCommand("tp @a 0 -60 20 180 0");
+			server.runCommand("execute as @p at @p run droneshow play ugcs_20_drones 20");
+			waitForShowData(context);
+			server.runCommand("droneshow seek 46");
+			server.runCommand("droneshow pause");
+			shot(context, server, "0 25 20 180 65", "transparency-" + mode + "-lake");
+			shot(context, server, "0 -62.5 20 180 -50", "transparency-" + mode + "-underwater");
+			server.runCommand("fill -5 -55 17 5 -45 17 blue_stained_glass");
+			shot(context, server, "0 -52 20 180 -10", "transparency-" + mode + "-glass");
+			server.runCommand("fill -5 -55 17 5 -45 17 air");
+			server.runCommand("droneshow stop");
+		}
+		context.runOnClient(mc -> mc.options.improvedTransparency().set(false));
+		server.runCommand("gamemode creative @a");
+		server.runCommand("tp @a 0 -60 0 180 0");
+		context.waitTicks(20);
+	}
+
+	private static void shot(ClientGameTestContext context, TestServerContext server, String where, String name) {
+		server.runCommand("tp @a " + where);
+		context.waitTicks(40);
+		context.takeScreenshot(name);
 	}
 
 	private static boolean contains(int[] values, int value) {

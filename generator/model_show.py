@@ -80,11 +80,11 @@ def led_colors(colors, floor=170):
     return (c[..., 0] << 16) | (c[..., 1] << 8) | c[..., 2]
 
 
-def takeoff_grid(n):
+def takeoff_grid(n, spacing=GRID):
     side = math.ceil(math.sqrt(n))
     i = np.arange(n)
-    x = (i % side - (side - 1) / 2) * GRID
-    z = (i // side - (side - 1) / 2) * GRID
+    x = (i % side - (side - 1) / 2) * spacing
+    z = (i // side - (side - 1) / 2) * spacing
     return np.stack([x, np.zeros(n), z], axis=1)
 
 

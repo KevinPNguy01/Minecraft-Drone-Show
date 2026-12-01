@@ -8,12 +8,16 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
 import java.util.IdentityHashMap;
 import java.util.Map;
+import net.fabricmc.fabric.api.client.rendering.v1.SubmitRenderPhase;
+import net.fabricmc.fabric.api.client.rendering.v1.SubmitRenderPhases;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.feature.CustomFeatureRenderer;
+import net.minecraft.client.renderer.feature.submit.SubmitNode;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.core.BlockPos;
@@ -45,6 +49,8 @@ public final class DroneShowRenderer {
 	/** Per-show buffers. Model submissions are drawn later in the frame, so render states can't be shared within it. */
 	private static final Map<ClientShows.ClientShow, Buffers> BUFFERS = new IdentityHashMap<>();
 
+	private static final SeeThrough SEE_THROUGH = new SeeThrough();
+
 	private DroneShowRenderer() {
 	}
 
@@ -75,6 +81,11 @@ public final class DroneShowRenderer {
 		float age = level.getGameTime() + partialTick;
 		PoseStack poseStack = context.poseStack();
 		SubmitNodeCollector collector = context.submitNodeCollector();
+		// Improved Transparency sorts out by itself what's in front of what.
+		boolean inOrder = !context.gameRenderer().useImprovedTransparency();
+		if (inOrder) {
+			SEE_THROUGH.update(level, cam);
+		}
 		double[] pos = new double[3];
 		BlockPos.MutableBlockPos blockPos = new BlockPos.MutableBlockPos();
 
@@ -90,7 +101,8 @@ public final class DroneShowRenderer {
 			double fraction = show.fraction(segment, seconds);
 			float yaw = transform.audienceYaw();
 			float maxGlow = Math.clamp(show.spacing() * (float) transform.scale() * GLOW_PER_SPACING, GLOW_SIZE, MAX_GLOW_SIZE);
-			int glows = 0;
+			// Halos are stored from both ends: those in front of water and such first, those behind it last.
+			int glows = 0, behind = 0;
 			for (int d = 0; d < show.droneCount(); d++) {
 				transform.worldPosition(show, d, segment, fraction, pos);
 				double dx = pos[0] - cam.x, dy = pos[1] - cam.y, dz = pos[2] - cam.z;
@@ -113,27 +125,31 @@ public final class DroneShowRenderer {
 					poseStack.popPose();
 				}
 				if (lit) {
-					int g = glows * 3;
+					int slot = inOrder && SEE_THROUGH.hides(level, dx, dy, dz, distance) ? show.droneCount() - ++behind : glows++;
+					int g = slot * 3;
 					buffers.glowPos[g] = (float) dx;
 					buffers.glowPos[g + 1] = (float) dy - 0.06F;
 					buffers.glowPos[g + 2] = (float) dz;
-					buffers.glowSize[glows] = Math.clamp((float) distance * GLOW_PER_BLOCK, GLOW_SIZE, maxGlow);
-					buffers.glowColor[glows] = color;
-					glows++;
+					buffers.glowSize[slot] = Math.clamp((float) distance * GLOW_PER_BLOCK, GLOW_SIZE, maxGlow);
+					buffers.glowColor[slot] = color;
 				}
 			}
-			if (glows > 0) {
-				submitGlows(collector, poseStack, buffers, glows, right, up);
-			}
+			// Minecraft draws water and such between the two: over a halo in front of it, it would dim the halo.
+			submitGlows(collector, SubmitRenderPhases.TRANSLUCENT_CUSTOM_GEOMETRY, poseStack, buffers, show.droneCount() - behind, behind, right, up);
+			submitGlows(collector, SubmitRenderPhases.AFTER_TERRAIN, poseStack, buffers, 0, glows, right, up);
 		}
 	}
 
-	/** All of a show's halos in one draw: a soft colored halo and a smaller, whiter core per lit drone. */
-	private static void submitGlows(SubmitNodeCollector collector, PoseStack poseStack, Buffers buffers, int count, Vector3f right, Vector3f up) {
+	/** Some of a show's halos in one draw: a soft colored halo and a smaller, whiter core per lit drone. */
+	private static void submitGlows(SubmitNodeCollector collector, SubmitRenderPhase<SubmitNode> phase, PoseStack poseStack, Buffers buffers,
+									int first, int count, Vector3f right, Vector3f up) {
+		if (count == 0) {
+			return;
+		}
 		float rx = right.x(), ry = right.y(), rz = right.z();
 		float ux = up.x(), uy = up.y(), uz = up.z();
-		collector.submitCustomGeometry(poseStack, DroneRenderTypes.GLOW, (pose, buffer) -> {
-			for (int i = 0; i < count; i++) {
+		collector.submitCustom(phase, new CustomFeatureRenderer.Submit(poseStack.last().copy(), DroneRenderTypes.GLOW, (pose, buffer) -> {
+			for (int i = first; i < first + count; i++) {
 				float x = buffers.glowPos[i * 3], y = buffers.glowPos[i * 3 + 1], z = buffers.glowPos[i * 3 + 2];
 				int c = buffers.glowColor[i];
 				int r = c >> 16 & 0xFF, g = c >> 8 & 0xFF, b = c & 0xFF;
@@ -146,7 +162,7 @@ public final class DroneShowRenderer {
 				quad(buffer, pose, x, y, z, rx * half, ry * half, rz * half, ux * half, uy * half, uz * half,
 					Math.round(r + (255 - r) * white), Math.round(g + (255 - g) * white), Math.round(b + (255 - b) * white), 255);
 			}
-		});
+		}));
 	}
 
 	private static void quad(VertexConsumer buffer, PoseStack.Pose pose, float x, float y, float z,

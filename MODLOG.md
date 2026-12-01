@@ -118,6 +118,11 @@ Results: 20 drones 104 s (0.19 MB), 49 drones 250 s (1.4 MB), Christmas 49 drone
   - `Timeline.spread_landings` (dronegen.py) gives every dark landing a spot of its own, 2 blocks apart, after the whole show is computed. It only moves drones while they're dark.
   - Halos are 1.1x what they were, all limits included (1.54 blocks, 0.0495 per block, 1.1x the spacing, 13.2 blocks): tried in the dev client at 1.3 and 1.1.
   
+## Halos and water
+- Minecraft draws blended custom geometry before water, stained glass and such, so those dimmed the halos in front of them (peak 81 instead of 255 over a lake at night). Halos are now submitted to Fabric's `AFTER_TERRAIN` phase. Those blocks write depth, so halos behind them would vanish there: drones under water, or seen through such a block within 8 blocks of the camera (`SeeThrough`), stay in the earlier phase. Up to 0.6 ms a frame with 7,598 drones.
+- With the Improved Transparency video setting the game crashed as soon as a drone lit up: every blended render type needs OIT pipelines there, and so a shader that includes `oit.glsl` (`shaders/core/drone_glow`).
+- Not fixed: without Improved Transparency, clouds behind halos still dim them, because clouds are drawn after `AFTER_TERRAIN`.
+
 ## Release 1.0.0
 - `release/` holds what to upload: the jar, the example show, the PlanetMinecraft and YouTube texts (tracked), screenshots (not tracked).
 - Servers send every show in `ShowCodec`'s format; players' games read nothing else from a server. An adversarial review found that the importers could be made to hang or eat memory, so they only run where the files are.
