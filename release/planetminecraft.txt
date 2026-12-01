@@ -10,8 +10,9 @@ Key Features:
 Play real drone show files, no converting needed.
 Supports Skybrush, VVIZ, CSV, Blender, FBX, and glTF files.
 Thousands of drones at once, visible from any distance.
-Pause, skip, and restart shows with buttons in the chat.
 Music discs that play in sync with the show.
+Drones buzz when they are close to you.
+Optional playback controls: a progress bar, and buttons in the chat to pause, skip, and restart.
 Works in multiplayer.
 
 
@@ -55,7 +56,10 @@ Jumps to a point in the show.
 Skips forward. Use a negative number to go back.
 
 /droneshow controls
-Shows the buttons in the chat again.
+Turns the playback controls on or off. They are off by default, and only you see them.
+
+/droneshow buzz [<volume>]
+Turns the drone buzzing on or off. If a volume is specified (0 to 100), sets how loud it is.
 
 /droneshow reload
 Use this after changing a show file.
@@ -73,7 +77,7 @@ To change something about a show, place a text file named "<show>.options.json" 
 
 Multiplayer:
 
-The mod has to be installed on the server, and by every player who wants to see the show. On a server, you need to be an operator to use the commands.
+The mod has to be installed on the server, and by every player who wants to see the show. On a server, you need to be an operator to use the commands, except for the buzz command.
 
 
 Made with the help of AI (Claude).

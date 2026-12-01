@@ -81,11 +81,13 @@ public final class ClientShows {
 				}
 			}
 		});
+		ClientPlayNetworking.registerGlobalReceiver(ShowPayloads.Buzz.TYPE, (payload, context) -> DroneBuzz.setVolume(payload.volume()));
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
 			// The client keeps ticking while the game menu pauses a singleplayer world, but the server, which keeps
 			// the show's time, doesn't. Showing ahead would make the drones jump back when the game resumes.
 			if (!client.isPaused()) {
 				ACTIVE.values().forEach(ClientShow::tick);
+				DroneBuzz.tick(client);
 			}
 		});
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
@@ -105,6 +107,7 @@ public final class ClientShows {
 		private double seconds;
 		private @Nullable ShowTransform transform;
 		private @Nullable ShowMusic music;
+		private double groundY = Double.NaN;
 		private static final double SEEK_SECONDS = 2.0;
 		private static final int STOP_FADE_TICKS = 40;
 		private static final int SWAP_FADE_TICKS = 4;
@@ -193,6 +196,19 @@ public final class ClientShows {
 				this.transform = new ShowTransform(show, s.x(), s.y(), s.z(), s.facingX(), s.facingZ(), s.scale());
 			}
 			return this.transform;
+		}
+
+		boolean paused() {
+			return this.state.paused();
+		}
+
+		/** How high the show's lowest point is in the world. Only once the data is here. */
+		double groundY() {
+			DroneShow show = this.show();
+			if (Double.isNaN(this.groundY) && show != null) {
+				this.groundY = this.state.y() + show.bounds()[1] * this.state.scale();
+			}
+			return this.groundY;
 		}
 
 		/** Show time to draw at, {@code partialTick} (0..1) of the way to the next tick. */

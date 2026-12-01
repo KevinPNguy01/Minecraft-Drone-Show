@@ -21,6 +21,7 @@ public final class ShowPayloads {
 		PayloadTypeRegistry.clientboundPlay().registerLarge(ShowData.TYPE, ShowData.CODEC, MAX_SHOW_BYTES + 1024);
 		PayloadTypeRegistry.clientboundPlay().register(ShowState.TYPE, ShowState.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(ShowStop.TYPE, ShowStop.CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(Buzz.TYPE, Buzz.CODEC);
 	}
 
 	/** A whole show, as {@code ShowCodec} writes it. */
@@ -93,6 +94,26 @@ public final class ShowPayloads {
 
 		@Override
 		public Type<ShowStop> type() {
+			return TYPE;
+		}
+	}
+
+	/** The player set their buzzing volume (0 to 100), which their game keeps; {@link #TOGGLE} turns it off or back on. */
+	public record Buzz(int volume) implements CustomPacketPayload {
+		public static final int TOGGLE = -1;
+		public static final Type<Buzz> TYPE = new Type<>(DroneShowMod.id("buzz"));
+		public static final StreamCodec<FriendlyByteBuf, Buzz> CODEC = CustomPacketPayload.codec(Buzz::write, Buzz::new);
+
+		private Buzz(FriendlyByteBuf buf) {
+			this(buf.readVarInt());
+		}
+
+		private void write(FriendlyByteBuf buf) {
+			buf.writeVarInt(this.volume);
+		}
+
+		@Override
+		public Type<Buzz> type() {
 			return TYPE;
 		}
 	}

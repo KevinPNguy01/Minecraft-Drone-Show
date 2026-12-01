@@ -9,8 +9,9 @@ This mod lets you import real drone light shows into Minecraft, and watch them i
 - Play real drone show files, no converting needed.
 - Supports Skybrush, VVIZ, CSV, Blender, FBX, and glTF files.
 - Thousands of drones at once, visible from any distance.
-- Pause, skip, and restart shows with buttons in the chat.
 - Music discs that play in sync with the show.
+- Drones buzz when they are close to you.
+- Optional playback controls: a progress bar, and buttons in the chat to pause, skip, and restart.
 - Works in multiplayer. Everyone sees the same show at the same time.
 
 ## Installation
@@ -38,11 +39,13 @@ The show will appear in front of you, facing you. They look best at night!
 | `/droneshow pause` / `resume` / `restart` / `stop` | Controls the show. |
 | `/droneshow seek <seconds>` | Jumps to a point in the show. |
 | `/droneshow skip <seconds>` | Skips forward. Use a negative number to go back. |
-| `/droneshow controls` | Shows the buttons in the chat again. |
+| `/droneshow controls` | Turns the playback controls on or off. They are off by default, and only you see them. |
+| `/droneshow buzz` | Turns the drone buzzing on or off. |
+| `/droneshow buzz <volume>` | Sets how loud the buzzing is, from 0 to 100. |
 | `/droneshow reload` | Use this after you change a show file. |
 | `/droneshow convert <file>` | Converts a file using Blender. Only needed for some files, see below. |
 
-These work without cheats in singleplayer. On a server you need to be an operator.
+These work without cheats in singleplayer. On a server you need to be an operator, except for `buzz`, which anyone can use and only changes what you hear.
 
 ## Supported Files
 

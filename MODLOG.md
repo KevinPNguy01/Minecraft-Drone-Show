@@ -102,10 +102,17 @@ Results: 20 drones 104 s (0.19 MB), 49 drones 250 s (1.4 MB), Christmas 49 drone
 15. `Process.onExit()` overflows the stack of Java's process reaper thread inside Minecraft, and then never completes. Use `waitFor`.
 16. Blender ignores a muted channel group in layered actions (4.4+), though older versions honor it.
 17. Pointers in a .blend are only unique within the data-block they belong to, not in the whole file.
+18. Capping a tick's time at 50 ms loses time with every uneven tick (33 ms + 67 ms counts as 83 ms), so a show falls behind its music and players get pulled back. Only long gaps are cut short.
 
 ## Next ideas
 - A real VVIZ file to test with.
 - An in-game file picker or drag and drop.
+
+## Buzzing and playback controls
+- `DroneBuzz`: two looping sounds for all drones (one drone, a swarm), mixed and panned every other tick from what each drone would sound like. Attenuation is off; distance is worked out from every drone. Measured volumes: 0.70 a block from a drone, 0.1-0.17 for an audience 150 blocks away, silent for Yanbian's (260 blocks). Silent when paused, or still and within 2 blocks of the show's lowest point.
+- The sounds are made by `generator/drone_sounds.py`; every frequency fits the loop a whole number of times, and Minecraft cuts the .ogg to the exact sample, so there's no seam.
+- The buzzing volume is kept by the player's game (`config/droneshow-buzz.json`). `/droneshow buzz` is a server command that sends it there, because a client command with the same root would hide the server's `/droneshow`.
+- Playback controls (bar and buttons) are off until a player runs `/droneshow controls`; who has them on is in the server's `config/droneshow-controls.json` ("singleplayer" for the owner of a world, whose UUID changes in the dev client).
 
 ## Release 1.0.0
 - `release/` holds what to upload: the jar, the example show, the PlanetMinecraft and YouTube texts (tracked), screenshots (not tracked).

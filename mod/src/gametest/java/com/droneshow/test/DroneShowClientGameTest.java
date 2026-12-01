@@ -2,6 +2,8 @@ package com.droneshow.test;
 
 import com.droneshow.DroneShowMod;
 import com.droneshow.client.show.ClientShows;
+import com.droneshow.client.show.DroneBuzz;
+import com.droneshow.command.Controls;
 import com.droneshow.show.DroneShow;
 import com.droneshow.show.ShowPlayer;
 import java.io.IOException;
@@ -72,6 +74,16 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 						if (!ShowPlayer.active().isEmpty() || DroneShowMod.LIBRARY.loaded(show) != null) {
 							throw new AssertionError("a player without permission started a show");
 						}
+						context.runOnClient(mc -> mc.player.connection.sendCommand("droneshow controls"));
+						context.runOnClient(mc -> mc.player.connection.sendCommand("droneshow buzz 40"));
+						context.waitTicks(20);
+						int volume = context.computeOnClient(mc -> DroneBuzz.volume());
+						boolean controls = server.computeOnServer(s -> Controls.on(s.getPlayerList().getPlayers().getFirst()));
+						DroneShowMod.LOGGER.info("[test] without permission: buzzing {}, controls {}", volume, controls);
+						if (volume != 40 || controls) {
+							throw new AssertionError("without permission, the buzzing can be set but the controls can't");
+						}
+						context.runOnClient(mc -> mc.player.connection.sendCommand("droneshow buzz 100"));
 					}
 					server.runCommand("execute as @p at @p run droneshow play " + show);
 					context.waitFor(mc -> ClientShows.active().size() == 1 && ClientShows.active().iterator().next().show() != null, 1200);
@@ -93,6 +105,129 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 				server.runCommand("droneshow stop");
 			}
 		}
+	}
+
+	private static void command(ClientGameTestContext context, String command) {
+		context.runOnClient(mc -> mc.player.connection.sendCommand(command));
+		context.waitTicks(6);
+	}
+
+	/** The playback controls are off until a player turns them on, and that's remembered. */
+	private static void controls(ClientGameTestContext context, TestServerContext server) {
+		checkControls(context, server, false, "at first");
+		context.takeScreenshot("controls-off");
+		command(context, "droneshow controls");
+		checkControls(context, server, true, "turned on");
+		context.takeScreenshot("controls-on");
+		Path file = net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve("droneshow-controls.json");
+		try {
+			if (!Files.readString(file).contains("\"singleplayer\"")) {
+				throw new AssertionError("the playback controls aren't saved");
+			}
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+		command(context, "droneshow stop");
+		command(context, "droneshow play ugcs_20_drones 6");
+		waitForShowData(context);
+		checkControls(context, server, true, "in the next show");
+		context.takeScreenshot("controls-next-show");
+		command(context, "droneshow controls");
+		checkControls(context, server, false, "turned off");
+	}
+
+	private static void checkControls(ClientGameTestContext context, TestServerContext server, boolean on, String when) {
+		context.waitTicks(12);
+		boolean bar = server.computeOnServer(s -> ShowPlayer.active().getFirst().barShownTo(s.getPlayerList().getPlayers().getFirst()));
+		boolean set = server.computeOnServer(s -> Controls.on(s.getPlayerList().getPlayers().getFirst()));
+		if (bar != on || set != on) {
+			throw new AssertionError("playback controls " + when + ": bar " + bar + ", setting " + set);
+		}
+	}
+
+	/** Moves the player so far from the first drone, waits, and says what's heard there. */
+	private static double[] hear(ClientGameTestContext context, TestServerContext server, String what, double away) {
+		if (away >= 0) {
+			lookAtADrone(context, server, away, 0.5);
+		}
+		context.waitTicks(40);
+		double[] heard = context.computeOnClient(mc -> DroneBuzz.state());
+		DroneShowMod.LOGGER.info("[test] buzzing, {}: volume {}, swarm {}, pitch {}, {} sound(s)", what,
+			String.format("%.3f", heard[0]), String.format("%.2f", heard[1]), String.format("%.3f", heard[2]), (int) heard[3]);
+		return heard;
+	}
+
+	private static void check(boolean right, String what) {
+		if (!right) {
+			throw new AssertionError("buzzing: " + what);
+		}
+	}
+
+	/** What drones sound like on the ground, up close, far away, in a pause, and with the volume turned down. */
+	private static void buzzing(ClientGameTestContext context, TestServerContext server) {
+		command(context, "droneshow buzz 100");
+		server.runCommand("gamemode spectator @a");
+		server.runCommand("droneshow stop");
+		server.runCommand("tp @a 0 ~ 0 180 0");
+		server.runCommand("execute as @p at @p run droneshow play ugcs_20_drones 6");
+		waitForShowData(context);
+		server.runCommand("droneshow seek 0");
+		server.runCommand("droneshow pause");
+		check(hear(context, server, "paused on the ground", 1)[3] == 0, "a show that's paused buzzes");
+		server.runCommand("droneshow seek 46");
+		check(hear(context, server, "paused in the air", 1)[3] == 0, "a show that's paused in the air buzzes");
+		server.runCommand("droneshow resume");
+		double[] close = hear(context, server, "20 drones, 1 block from one", 1);
+		check(close[0] > 0.3 && close[3] > 0, "drones up close are too quiet");
+		server.runCommand("droneshow seek 46");
+		double[] near = hear(context, server, "20 drones, 20 blocks away", 14);
+		server.runCommand("droneshow seek 46");
+		double[] far = hear(context, server, "20 drones, 70 blocks away", 50);
+		server.runCommand("droneshow seek 46");
+		double[] gone = hear(context, server, "20 drones, 200 blocks away", 140);
+		check(near[0] < close[0] && far[0] < near[0] && far[0] > 0.02 && gone[0] < 0.01 && gone[3] == 0, "it doesn't fade with distance");
+		server.runCommand("droneshow seek 46");
+		command(context, "droneshow buzz 50");
+		double half = hear(context, server, "at 50%", 1)[0];
+		check(Math.abs(half - close[0] / 2) < 0.1, "it isn't half as loud at 50%");
+		command(context, "droneshow buzz");
+		check(hear(context, server, "turned off", -1)[3] == 0, "it can't be turned off");
+		context.takeScreenshot("buzz-messages");
+		command(context, "droneshow buzz");
+		server.runCommand("droneshow seek 46");
+		check(Math.abs(hear(context, server, "turned back on", 1)[0] - half) < 0.1, "turning it back on doesn't bring back its volume");
+		command(context, "droneshow buzz 100");
+		// Reloading resources stops every sound.
+		java.util.concurrent.CompletableFuture<Void> reload = context.computeOnClient(mc -> mc.reloadResourcePacks());
+		context.waitFor(mc -> reload.isDone() && mc.gui.overlay() == null, 1200);
+		server.runCommand("droneshow seek 46");
+		check(hear(context, server, "after reloading resources", 1)[3] > 0, "it doesn't come back after reloading resources");
+		server.runCommand("droneshow stop");
+		server.runCommand("tp @a 0 -60 0 180 0");
+		server.runCommand("execute as @p at @p run droneshow play ugcs_50_drones 6");
+		context.waitFor(mc -> ShowPlayer.active().size() == 1, 1200);
+		waitForShowData(context);
+		server.runCommand("droneshow seek 10000");
+		check(hear(context, server, "landed at the end", 1)[3] == 0, "drones that landed buzz");
+		server.runCommand("droneshow stop");
+		check(hear(context, server, "stopped", -1)[3] == 0, "a stopped show buzzes");
+		// What the audience hears, from the show's own distance.
+		for (String show : new String[] {"yanbian_2024", "ugcs_50_drones"}) {
+			if (DroneShowMod.LIBRARY.list().contains(show)) {
+				server.runCommand("tp @a 0 -60 0 180 -25");
+				server.runCommand("execute as @p at @p run droneshow play " + show);
+				context.waitFor(mc -> ShowPlayer.active().size() == 1, 1200);
+				waitForShowData(context);
+				check(hear(context, server, show + " before takeoff", -1)[0] < 0.6, show + " is too loud");
+				for (int t : new int[] {3, 8, 20, 40, 100, 135}) {
+					server.runCommand("droneshow seek " + t);
+					hear(context, server, show + " from the audience at " + t + " s", -1);
+				}
+				server.runCommand("droneshow stop");
+				context.waitTicks(5);
+			}
+		}
+		server.runCommand("gamemode creative @a");
 	}
 
 	@Override
@@ -125,6 +260,15 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 			DroneShowMod.LOGGER.info("[test] network: {} drones arrived as {} bytes", got.droneCount(), DroneShowMod.LIBRARY.loaded("yanbian_2024").bytes().length);
 			server.runCommand("droneshow stop");
 			ClientShows.sharing = true;
+
+			if (ONLY.isEmpty() || ONLY.contains("buzz")) {
+				server.runCommand("time set midnight");
+				server.runCommand("tp @a 0 ~ 0 180 0");
+				command(context, "droneshow play ugcs_20_drones 30");
+				waitForShowData(context);
+				controls(context, server);
+				buzzing(context, server);
+			}
 
 			// Close-up of the drone model in daylight, then lit at night mid-show.
 			server.runCommand("time set noon");

@@ -17,7 +17,7 @@ gradlew runClientGameTest     # tests everything in a real game, and takes scree
 
 Environment variables for `runClientGameTest`:
 
-- `DRONESHOW_TEST_ONLY=formats` only tests the file formats, `DRONESHOW_TEST_ONLY=christmas,...` only takes screenshots of some shows.
+- `DRONESHOW_TEST_ONLY=formats` only tests the file formats, `DRONESHOW_TEST_ONLY=buzz` adds the buzzing and the playback controls, `DRONESHOW_TEST_ONLY=christmas,...` only takes screenshots of some shows.
 - `DRONESHOW_TEST_CONVERT=1` also tests `/droneshow convert` (needs Blender).
 - `DRONESHOW_TEST_SERVER=1` also tests a dedicated server (setting it means that you accept the [Minecraft EULA](https://aka.ms/MinecraftEULA)).
 
@@ -26,6 +26,14 @@ Environment variables for `runClientGameTest`:
 ```
 blender -b --factory-startup --disable-autoexec show.blend --python converter/blend_to_dshow.py -- show.dshow
 blender -b --factory-startup --python converter/blend_to_dshow.py -- show.abc show.dshow
+```
+
+## Drone sounds
+
+`generator/drone_sounds.py` makes the two buzzing sounds (one drone, and a swarm) from scratch. It needs numpy and ffmpeg.
+
+```
+python generator/drone_sounds.py mod/src/main/resources/assets/droneshow/sounds
 ```
 
 ## Generate shows

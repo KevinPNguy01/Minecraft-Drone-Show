@@ -1,0 +1,10 @@
+{
+	"drone": {
+		"subtitle": "subtitles.droneshow.buzz",
+		"sounds": ["droneshow:drone"]
+	},
+	"swarm": {
+		"subtitle": "subtitles.droneshow.buzz",
+		"sounds": ["droneshow:swarm"]
+	}
+}

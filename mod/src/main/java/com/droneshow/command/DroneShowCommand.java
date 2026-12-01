@@ -1,19 +1,24 @@
 package com.droneshow.command;
 
 import com.droneshow.DroneShowMod;
+import com.droneshow.network.ShowPayloads;
 import com.droneshow.show.BlenderConverter;
 import com.droneshow.show.DroneShow;
 import com.droneshow.show.LoadedShow;
 import com.droneshow.show.ShowPlayer;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.DoubleArgumentType;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import java.io.IOException;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -21,6 +26,7 @@ import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec2;
@@ -28,7 +34,7 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * /droneshow list | play <show> [distance] [scale] | seek <seconds> | skip <seconds> | restart | stop | pause | resume
- * | controls | reload | convert <file>
+ * | controls | buzz [volume] | reload | convert <file>
  */
 public final class DroneShowCommand {
 	/** Shows being read from their files. */
@@ -41,11 +47,13 @@ public final class DroneShowCommand {
 
 	public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
 		dispatcher.register(Commands.literal("droneshow")
-			// Anyone can run shows in their own single-player world; servers need operator permission.
-			// (Minecraft also tests this against a placeholder source with no server, hence the null check.)
-			.requires(source -> isOwner(source) || Commands.hasPermission(Commands.LEVEL_GAMEMASTERS).test(source))
-			.then(Commands.literal("list").executes(DroneShowCommand::list))
-			.then(Commands.literal("play")
+			// How loud the buzzing is, is everyone's own business.
+			.then(Commands.literal("buzz")
+				.executes(ctx -> buzz(ctx, ShowPayloads.Buzz.TOGGLE))
+				.then(Commands.argument("volume", IntegerArgumentType.integer(0, 100))
+					.executes(ctx -> buzz(ctx, IntegerArgumentType.getInteger(ctx, "volume")))))
+			.then(literal("list").executes(DroneShowCommand::list))
+			.then(literal("play")
 				.then(Commands.argument("show", StringArgumentType.string())
 					.suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
 						DroneShowMod.LIBRARY.list().stream().map(DroneShowCommand::quoteIfNeeded), builder))
@@ -54,12 +62,12 @@ public final class DroneShowCommand {
 						.executes(ctx -> play(ctx, DoubleArgumentType.getDouble(ctx, "distance"), 1))
 						.then(Commands.argument("scale", DoubleArgumentType.doubleArg(0.05, 20))
 							.executes(ctx -> play(ctx, DoubleArgumentType.getDouble(ctx, "distance"), DoubleArgumentType.getDouble(ctx, "scale")))))))
-			.then(Commands.literal("stop").executes(ctx -> {
+			.then(literal("stop").executes(ctx -> {
 				int n = ShowPlayer.stopAll();
 				ctx.getSource().sendSuccess(() -> Component.literal(n == 0 ? "No show is playing." : "Stopped " + n + " show(s)."), false);
 				return n;
 			}))
-			.then(Commands.literal("seek")
+			.then(literal("seek")
 				.then(Commands.argument("seconds", DoubleArgumentType.doubleArg(0))
 					.executes(ctx -> {
 						double seconds = DoubleArgumentType.getDouble(ctx, "seconds");
@@ -68,7 +76,7 @@ public final class DroneShowCommand {
 						ctx.getSource().sendSuccess(() -> Component.literal(shows.isEmpty() ? "No show is playing." : String.format("Jumped to %.0fs.", seconds)), false);
 						return shows.size();
 					})))
-			.then(Commands.literal("skip")
+			.then(literal("skip")
 				.then(Commands.argument("seconds", DoubleArgumentType.doubleArg())
 					.executes(ctx -> {
 						double by = DoubleArgumentType.getDouble(ctx, "seconds");
@@ -78,7 +86,7 @@ public final class DroneShowCommand {
 							: String.format("Skipped %s%.0fs.", by >= 0 ? "+" : "", by)), false);
 						return shows.size();
 					})))
-			.then(Commands.literal("restart").executes(ctx -> {
+			.then(literal("restart").executes(ctx -> {
 				var shows = ShowPlayer.active();
 				shows.forEach(s -> {
 					s.seek(0);
@@ -87,12 +95,9 @@ public final class DroneShowCommand {
 				ctx.getSource().sendSuccess(() -> Component.literal(shows.isEmpty() ? "No show is playing." : "Restarted."), false);
 				return shows.size();
 			}))
-			.then(Commands.literal("controls").executes(ctx -> {
-				ctx.getSource().sendSuccess(DroneShowCommand::controls, false);
-				return 1;
-			}))
-			.then(Commands.literal("pause").executes(ctx -> setPaused(ctx, true)))
-			.then(Commands.literal("resume").executes(ctx -> setPaused(ctx, false)))
+			.then(literal("controls").executes(DroneShowCommand::toggleControls))
+			.then(literal("pause").executes(ctx -> setPaused(ctx, true)))
+			.then(literal("resume").executes(ctx -> setPaused(ctx, false)))
 			.then(Commands.literal("convert")
 				// It starts a program on the server's computer, so on servers that's for those who run it.
 				.requires(source -> isOwner(source) || Commands.hasPermission(Commands.LEVEL_OWNERS).test(source))
@@ -100,11 +105,24 @@ public final class DroneShowCommand {
 					.suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
 						BlenderConverter.candidates(DroneShowMod.LIBRARY.folder()).stream().map(DroneShowCommand::quoteIfNeeded), builder))
 					.executes(DroneShowCommand::convert)))
-			.then(Commands.literal("reload").executes(ctx -> {
+			.then(literal("reload").executes(ctx -> {
 				DroneShowMod.LIBRARY.clearCache();
 				ctx.getSource().sendSuccess(() -> Component.literal("Show files will be re-read on next play."), false);
 				return 1;
 			})));
+	}
+
+	/** A part of the command for those who are allowed to run shows. */
+	private static LiteralArgumentBuilder<CommandSourceStack> literal(String name) {
+		return Commands.literal(name).requires(DroneShowCommand::allowed);
+	}
+
+	/**
+	 * Anyone can run shows in their own single-player world; servers need operator permission. (Minecraft also asks
+	 * this for a placeholder source with no server.)
+	 */
+	static boolean allowed(CommandSourceStack source) {
+		return isOwner(source) || Commands.hasPermission(Commands.LEVEL_GAMEMASTERS).test(source);
 	}
 
 	/** Whether this is the player whose single-player world it is, also when it's open to LAN. */
@@ -252,13 +270,33 @@ public final class DroneShowCommand {
 		if (!show.credit().isEmpty()) {
 			source.sendSuccess(() -> Component.literal("Show by " + show.credit()).withStyle(ChatFormatting.GRAY), false);
 		}
-		source.sendSuccess(DroneShowCommand::controls, false);
+		ServerPlayer player = source.getPlayer();
+		if (player != null && Controls.on(player)) {
+			source.sendSuccess(PlaybackButtons::line, false);
+		}
 		return show.droneCount();
 	}
 
-	/** The clickable playback buttons (or /droneshow controls to get them again). */
-	private static Component controls() {
-		return PlaybackButtons.line();
+	private static int toggleControls(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+		boolean on = Controls.toggle(ctx.getSource().getPlayerOrException());
+		ShowPlayer.updateControls();
+		ctx.getSource().sendSuccess(() -> Component.literal(on ? "Playback controls are on." : "Playback controls are off.")
+			.withStyle(ChatFormatting.GRAY), false);
+		if (on && !ShowPlayer.active().isEmpty()) {
+			ctx.getSource().sendSuccess(PlaybackButtons::line, false);
+		}
+		return 1;
+	}
+
+	/** Sets the player's buzzing volume. Their game keeps it and says so. */
+	private static int buzz(CommandContext<CommandSourceStack> ctx, int volume) throws CommandSyntaxException {
+		ServerPlayer player = ctx.getSource().getPlayerOrException();
+		if (!ServerPlayNetworking.canSend(player, ShowPayloads.Buzz.TYPE)) {
+			ctx.getSource().sendFailure(Component.literal("You need to have the mod installed to hear the drones."));
+			return 0;
+		}
+		ServerPlayNetworking.send(player, new ShowPayloads.Buzz(volume));
+		return 1;
 	}
 
 	private static int setPaused(CommandContext<CommandSourceStack> ctx, boolean paused) {

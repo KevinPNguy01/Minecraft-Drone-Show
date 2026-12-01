@@ -1,5 +1,6 @@
 package com.droneshow.show;
 
+import com.droneshow.command.Controls;
 import com.droneshow.network.ShowPayloads;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -93,6 +94,11 @@ public final class ShowPlayer {
 		}
 	}
 
+	/** Shows or hides the playback bar for players who just turned their controls on or off. */
+	public static void updateControls() {
+		ACTIVE.forEach(s -> s.updateAudience(false));
+	}
+
 	private static void send(ServerPlayer player, CustomPacketPayload payload) {
 		if (ServerPlayNetworking.canSend(player, payload.type())) {
 			ServerPlayNetworking.send(player, payload);
@@ -114,7 +120,7 @@ public final class ShowPlayer {
 		private int ticks;
 		private long lastTick = System.nanoTime();
 		private boolean paused;
-		/** The playback bar at the top of the audience's screens: name, time, duration and progress. */
+		/** The playback bar at the top of the screen, for those who have the controls on: name, time, duration and progress. */
 		private final ServerBossEvent bar = new ServerBossEvent(UUID.randomUUID(), Component.empty(),
 			BossEvent.BossBarColor.BLUE, BossEvent.BossBarOverlay.PROGRESS);
 		private String barText = "";
@@ -139,6 +145,11 @@ public final class ShowPlayer {
 
 		public boolean paused() {
 			return this.paused;
+		}
+
+		/** For tests. */
+		public boolean barShownTo(ServerPlayer player) {
+			return this.bar.getPlayers().contains(player);
 		}
 
 		public void setPaused(boolean paused) {
@@ -188,7 +199,11 @@ public final class ShowPlayer {
 					}
 					send(player, this.state());
 					this.audience.add(player.getUUID());
+				}
+				if (Controls.on(player)) {
 					this.bar.addPlayer(player);
+				} else {
+					this.bar.removePlayer(player);
 				}
 			}
 			for (Iterator<UUID> it = this.audience.iterator(); it.hasNext(); ) {
