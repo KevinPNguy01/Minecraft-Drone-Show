@@ -35,6 +35,8 @@ public final class ShowPlayer {
 	private static final int END_HOLD_TICKS = 3 * TICKS_PER_SECOND;
 	/** How often the server re-sends every show's time so clients don't drift. */
 	private static final int RESYNC_TICKS = 5 * TICKS_PER_SECOND;
+	/** Ticks farther apart than this are from before and after a pause, or something slow. */
+	private static final double LONG_GAP_SECONDS = 0.25;
 	private static final List<ActiveShow> ACTIVE = new ArrayList<>();
 	/** Show file hashes each online player has already received. */
 	private static final Map<UUID, Set<String>> SENT_DATA = new HashMap<>();
@@ -154,13 +156,13 @@ public final class ShowPlayer {
 
 		/** Advances one tick; returns false when the show is over. */
 		boolean tick() {
-			// Show time follows the clock, at most one tick's worth per tick. After a slow tick (loading a big show
-			// takes the server a second or more) the server runs the missed ticks back to back to catch up, but
-			// players' games never fell behind, so the show mustn't race ahead of what they see and hear. A paused
-			// game (no ticks) pauses the show too.
+			// Show time follows the clock, like players' games do, however unevenly ticks come. A long gap counts as one
+			// tick: the game was paused, which pauses the show too, or it was loading something, after which the server
+			// runs the missed ticks back to back to catch up, and the show mustn't race ahead with them.
 			long now = System.nanoTime();
 			if (!this.paused) {
-				this.seconds += Math.min((now - this.lastTick) / 1e9, 1.0 / TICKS_PER_SECOND);
+				double gap = (now - this.lastTick) / 1e9;
+				this.seconds += gap > LONG_GAP_SECONDS ? 1.0 / TICKS_PER_SECOND : gap;
 			}
 			this.lastTick = now;
 			this.ticks++;
