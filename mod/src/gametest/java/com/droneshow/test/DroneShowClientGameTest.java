@@ -39,6 +39,9 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 		.filter(s -> !s.isBlank()).collect(java.util.stream.Collectors.toSet());
 	/** Show id, distance (-1 = automatic), camera pitch (negative looks up), and the moments (seconds) to photograph. */
 	private static final Object[][] SHOTS = {
+		{"demo_shapes", -1, -25, new int[]{10, 20}},
+		{"demo_galaxy", -1, -25, new int[]{16, 26}},
+		{"demo_whale", -1, -25, new int[]{16, 30}},
 		{"model_test", -1, -25, MODEL_TEST_MOMENTS},
 		{"skybrush_demo", -1, -25, new int[]{25, 60, 100, 140}},
 		{"ugcs_20_drones", -1, -25, new int[]{46, 58, 84}},
@@ -213,7 +216,7 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 		server.runCommand("droneshow stop");
 		check(hear(context, server, "stopped", -1)[3] == 0, "a stopped show buzzes");
 		// What the audience hears, from the show's own distance.
-		for (String show : new String[] {"yanbian_2024", "ugcs_50_drones"}) {
+		for (String show : new String[] {"demo_whale", "yanbian_2024", "ugcs_50_drones"}) {
 			if (DroneShowMod.LIBRARY.list().contains(show)) {
 				server.runCommand("tp @a 0 -60 0 180 -25");
 				server.runCommand("execute as @p at @p run droneshow play " + show);
@@ -272,6 +275,10 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 				propellers(context, server);
 			}
 
+			if (ONLY.isEmpty() || ONLY.contains("playback")) {
+				playback(context, server);
+			}
+
 			if (ONLY.isEmpty() || ONLY.contains("transparency")) {
 				transparency(context, server);
 			}
@@ -304,24 +311,9 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 					continue;
 				}
 				server.runCommand("tp @a 0 ~ 0 180 " + entry[2]);
-				if (show.equals("yanbian_2024")) {
-					// Stopping while a show loads cancels it.
-					server.runCommand("execute as @p at @p run droneshow play yanbian_2024");
-					server.runCommand("droneshow stop");
-					context.waitFor(mc -> DroneShowMod.LIBRARY.loaded("yanbian_2024") != null, 1200);
-					context.waitTicks(20);
-					if (!server.computeOnServer(s -> ShowPlayer.active().isEmpty())) {
-						throw new AssertionError("a stopped show started when it had loaded");
-					}
-					server.runCommand("droneshow reload");
-				}
 				server.runCommand("execute as @p at @p run droneshow play " + show + (distance > 0 ? " " + distance : ""));
 				context.waitFor(mc -> ShowPlayer.active().size() == 1, 1200); // it loads while the game goes on
 				waitForShowData(context);
-				if (show.equals("yanbian_2024")) {
-					playbackButtons(context, server);
-					gameMenu(context, server);
-				}
 				for (int t : (int[]) entry[3]) {
 					server.runCommand("droneshow seek " + t);
 					context.waitTicks(12);
@@ -348,6 +340,33 @@ public class DroneShowClientGameTest implements FabricClientGameTest {
 				server.runCommand("droneshow stop");
 				context.waitTicks(5);
 			}
+		}
+	}
+
+	/** Stopping a show that loads, and pausing and skipping one with music. */
+	private static void playback(ClientGameTestContext context, TestServerContext server) {
+		Path options = DroneShowMod.LIBRARY.folder().resolve("yanbian_2024.options.json");
+		try {
+			Files.writeString(options, "{\"music\": \"otherside\"}");
+			server.runCommand("droneshow reload");
+			server.runCommand("execute as @p at @p run droneshow play yanbian_2024");
+			server.runCommand("droneshow stop");
+			context.waitFor(mc -> DroneShowMod.LIBRARY.loaded("yanbian_2024") != null, 1200);
+			context.waitTicks(20);
+			if (!server.computeOnServer(s -> ShowPlayer.active().isEmpty())) {
+				throw new AssertionError("a stopped show started when it had loaded");
+			}
+			server.runCommand("droneshow reload");
+			server.runCommand("execute as @p at @p run droneshow play yanbian_2024");
+			context.waitFor(mc -> ShowPlayer.active().size() == 1, 1200);
+			waitForShowData(context);
+			playbackButtons(context, server);
+			gameMenu(context, server);
+			server.runCommand("droneshow stop");
+			Files.delete(options);
+			server.runCommand("droneshow reload");
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
 		}
 	}
 

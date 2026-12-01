@@ -25,7 +25,7 @@ Blender files that use physics, rigs, or drivers, as well as Alembic and USD fil
 
 Playing a Show:
 
-Upon starting the game, a "droneshows" folder will be created within your Minecraft directory. Place the show files you want to use within this folder.
+Upon starting the game, a "droneshows" folder will be created within your Minecraft directory. Place the show files you want to use within this folder. Three short demo shows, "demo_shapes.dshow", "demo_galaxy.dshow", and "demo_whale.dshow", are included in the download.
 Once you load up your world, run the command "/droneshow play <show>" to play a show. The command will automatically list the shows within your folder.
 The show will appear in front of you. They look best at night!
 

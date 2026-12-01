@@ -115,9 +115,9 @@ Results: 20 drones 104 s (0.19 MB), 49 drones 250 s (1.4 MB), Christmas 49 drone
 - Playback controls (bar and buttons) are off until a player runs `/droneshow controls`; who has them on is in the server's `config/droneshow-controls.json` ("singleplayer" for the owner of a world, whose UUID changes in the dev client).
 
 ## Landings and halos
-  - `Timeline.spread_landings` (dronegen.py) gives every dark landing a spot of its own, 2 blocks apart, after the whole show is computed. It only moves drones while they're dark.
-  - Halos are 1.1x what they were, all limits included (1.54 blocks, 0.0495 per block, 1.1x the spacing, 13.2 blocks): tried in the dev client at 1.3 and 1.1.
-  
+- `Timeline.spread_landings` (dronegen.py) gives every dark landing a spot of its own, 2 blocks apart, after the whole show is computed. It only moves drones while they're dark.
+- Halos are 1.1x what they were, all limits included (1.54 blocks, 0.0495 per block, 1.1x the spacing, 13.2 blocks): tried in the dev client at 1.3 and 1.1.
+
 ## Halos and water
 - Minecraft draws blended custom geometry before water, stained glass and such, so those dimmed the halos in front of them (peak 81 instead of 255 over a lake at night). Halos are now submitted to Fabric's `AFTER_TERRAIN` phase. Those blocks write depth, so halos behind them would vanish there: drones under water, or seen through such a block within 8 blocks of the camera (`SeeThrough`), stay in the earlier phase. Up to 0.6 ms a frame with 7,598 drones.
 - With the Improved Transparency video setting the game crashed as soon as a drone lit up: every blended render type needs OIT pipelines there, and so a shader that includes `oit.glsl` (`shaders/core/drone_glow`).
@@ -129,6 +129,9 @@ Results: 20 drones 104 s (0.19 MB), 49 drones 250 s (1.4 MB), Christmas 49 drone
 ## Fading drones
 - Bodies used to vanish at 64 blocks, about 20 pixels wide at 4K. They now fade from 44 to 72 blocks with Minecraft's dissolve (`entityCutoutDissolve`, mask `fade.png`): no blending, so no trouble with water or Improved Transparency. Out to 96 blocks halved the frame rate.
 - Bodies outside the view aren't drawn anymore (28 to 83 fps in the middle of 3,972 drones, 1080p).
+
+## Demo shows
+- `generator/demos.py` makes the three shows in the release (`shows/demos`) from math alone: shapes (100 drones, 33 s), galaxy (500, 41 s), whale (1,360, 51 s).
 
 ## Release 1.0.0
 - `release/` holds what to upload: the jar, the example show, the PlanetMinecraft and YouTube texts (tracked), screenshots (not tracked).

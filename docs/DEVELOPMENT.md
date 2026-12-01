@@ -17,7 +17,7 @@ gradlew runClientGameTest     # tests everything in a real game, and takes scree
 
 Environment variables for `runClientGameTest`:
 
-- `DRONESHOW_TEST_ONLY=formats` only tests the file formats, `DRONESHOW_TEST_ONLY=buzz` adds the buzzing and the playback controls, `DRONESHOW_TEST_ONLY=transparency` the halos in front of and behind water and glass, `DRONESHOW_TEST_ONLY=christmas,...` only takes screenshots of some shows.
+- `DRONESHOW_TEST_ONLY=formats` only tests the file formats, `DRONESHOW_TEST_ONLY=buzz` adds the buzzing and the playback controls, `DRONESHOW_TEST_ONLY=transparency` the halos in front of and behind water and glass, `DRONESHOW_TEST_ONLY=playback` the playback buttons, music and game menu, `DRONESHOW_TEST_ONLY=demo_whale,...` only takes screenshots of some shows.
 - `DRONESHOW_TEST_CONVERT=1` also tests `/droneshow convert` (needs Blender).
 - `DRONESHOW_TEST_SERVER=1` also tests a dedicated server (setting it means that you accept the [Minecraft EULA](https://aka.ms/MinecraftEULA)).
 
