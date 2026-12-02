@@ -78,6 +78,3 @@ To change something about a show, place a text file named "<show>.options.json" 
 Multiplayer:
 
 The mod has to be installed on the server, and by every player who wants to see the show. On a server, you need to be an operator to use the commands, except for the buzz command.
-
-
-Made with the help of AI (Claude).

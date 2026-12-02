@@ -80,6 +80,6 @@ You can also change the name, size, direction, or music of a show by placing a t
 
 The code is available under the [MIT License](LICENSE). Shows belong to whoever made them, so check their license before sharing them or using them in videos.
 
-This mod is not affiliated with Mojang, or any of the software mentioned here. The code, drone model, and textures were made with the help of AI (Claude).
+This mod is not affiliated with Mojang, or any of the software mentioned here.
 
 For building the mod, or generating your own shows with Python, see [Development](docs/DEVELOPMENT.md).
