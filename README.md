@@ -1,8 +1,13 @@
-# Drone Show
+<p align="center"><img src="release/logo.png" alt="Logo" width="200"></p>
+<h1 align="center">
+	Drone Show
+</h1>
 
 This mod lets you import real drone light shows into Minecraft, and watch them in your world.
 
 **Version:** Fabric 26.3
+
+![Drone Show thumbnail](release/images/thumbnail.jpg)
 
 ## Key Features
 
